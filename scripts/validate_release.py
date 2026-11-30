@@ -201,11 +201,11 @@ def validate_python_sources(errors: list[str]) -> None:
     openai_model = class_assignment(ai_tree, "OpenAIConfig", "model") if ai_tree else None
     if not isinstance(max_input, ast.Constant) or max_input.value != 60:
         errors.append("backend/config/ai_config.py: ASR max input fallback must be 60")
-    if not isinstance(openai_model, ast.Constant) or openai_model.value != "gpt-4o":
-        errors.append("backend/config/ai_config.py: OpenAI model fallback must be gpt-4o")
+    if not isinstance(openai_model, ast.Constant) or openai_model.value != "":
+        errors.append("backend/config/ai_config.py: OpenAI model must have no built-in default")
     ai_constants = {node.value for node in ast.walk(ai_tree) if isinstance(node, ast.Constant)} if ai_tree else set()
-    if not {"ASR_MODEL", "WHISPER_MODEL_SIZE", "whisper"}.issubset(ai_constants):
-        errors.append("backend/config/ai_config.py: Whisper legacy override compatibility is missing")
+    if not {"ASR_MODEL", "whisper"}.issubset(ai_constants) or "WHISPER_MODEL_SIZE" in ai_constants:
+        errors.append("backend/config/ai_config.py: ASR_MODEL must be the only Whisper model override")
 
 
 def validate_launchers(errors: list[str]) -> None:
@@ -263,12 +263,8 @@ def validate_deployment_and_docs(errors: list[str]) -> None:
         errors.append("Dockerfile: yt-dlp must remain locked by the release lockfile")
 
     compose = read("docker-compose.yml", errors)
-    if any(
-        "bilibili_cookies.txt:/app/bilibili_cookies.txt" in line
-        for line in compose.splitlines()
-        if not line.lstrip().startswith("#")
-    ):
-        errors.append("docker-compose.yml: example cookie bind must not be active by default")
+    if "cookies" in active_lines(compose).lower():
+        errors.append("docker-compose.yml: cookies are configured in the UI, not mounted from the repository")
 
     readme = read("README.md", errors)
     for marker, description in (
@@ -320,29 +316,9 @@ def main() -> int:
         errors.append("pyproject.toml: project version must match VERSION")
 
     env_values = parse_env_example(read(".env.example", errors))
-    expected_env = {
-        "APP_HOST": "127.0.0.1",
-        "APP_PORT": "8999",
-        "CORS_ORIGINS": "http://localhost:5173,http://127.0.0.1:5173",
-        "OPENAI_API_KEY": "",
-        "OPENAI_BASE_URL": "https://api.openai.com/v1",
-        "OPENAI_MODEL": "gpt-4o",
-        "ASR_PROVIDER": "whisper",
-        "ASR_MODEL": "",
-        "ASR_MODEL_SOURCE": "huggingface",
-        "ASR_MODEL_DIR": "",
-        "ASR_DEVICE": "cpu",
-        "ASR_COMPUTE_TYPE": "int8",
-        "ASR_MAX_INPUT_SECONDS": "60",
-        "ASR_MAX_INFERENCE_BATCH_SIZE": "1",
-        "BATCH_CONCURRENCY": "5",
-        "ASR_CONCURRENCY": "1",
-    }
-    for key, expected in expected_env.items():
-        if env_values.get(key) != expected:
-            errors.append(f".env.example: {key} has an invalid release default")
-    if "WHISPER_MODEL_SIZE" in env_values:
-        errors.append(".env.example: WHISPER_MODEL_SIZE must remain commented legacy compatibility only")
+    # Every setting is optional and secrets are entered in the UI: nothing in the template is active.
+    if env_values:
+        errors.append(".env.example: every line must stay commented; found " + ", ".join(sorted(env_values)))
 
     validate_python_sources(errors)
     validate_launchers(errors)

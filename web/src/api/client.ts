@@ -26,31 +26,6 @@ export async function fetchJSON<T>(path: string, options?: RequestInit): Promise
   return res.json() as Promise<T>;
 }
 
-export function postFormData<T>(path: string, data: Record<string, string>): Promise<T> {
-  const fd = new FormData();
-  for (const [k, v] of Object.entries(data)) {
-    fd.append(k, v);
-  }
-  return fetch(`${BASE}${path}`, { method: 'POST', body: fd }).then(async (res) => {
-    if (!res.ok) {
-      throw await responseError(res, '请求失败');
-    }
-    return res.json() as Promise<T>;
-  });
-}
-
-export function postJSON<T>(path: string, body: unknown): Promise<T> {
-  return fetchJSON<T>(path, {
-    method: 'POST',
-    body: JSON.stringify(body),
-  });
-}
-
-export async function deleteAPI(path: string): Promise<void> {
-  const res = await fetch(`${BASE}${path}`, { method: 'DELETE' });
-  if (!res.ok) throw await responseError(res, '删除失败');
-}
-
 export function streamPost(
   path: string,
   body: unknown,
@@ -106,52 +81,45 @@ export function streamPost(
   return controller;
 }
 
-export function createSSE(
-  path: string,
-  onMessage: (data: unknown) => void,
-  onError?: () => void,
-  onOpen?: () => void,
-): EventSource {
-  const es = new EventSource(`${BASE}${path}`);
-  es.onopen = () => onOpen?.();
-  es.onmessage = (e) => {
-    try {
-      const data = JSON.parse(e.data);
-      if (data?.type !== 'heartbeat') onMessage(data);
-    } catch {
-      /* ignore malformed server events */
+const COVER_HOSTS = new Set([
+  'i0.hdslb.com', 'i1.hdslb.com', 'i2.hdslb.com', 'i.ytimg.com', 'i1.ytimg.com',
+  'i2.ytimg.com', 'i3.ytimg.com', 'i4.ytimg.com', 'img.youtube.com', 'yt3.ggpht.com', 'yt3.googleusercontent.com',
+]);
+
+function webUrl(value?: string): URL | undefined {
+  if (typeof value !== 'string' || !value || value.length > 2048 || /[\s\\]/.test(value)) return;
+  try {
+    const url = new URL(value.startsWith('//') ? 'https:' + value : value);
+    if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && !url.port) return url;
+  } catch { /* An incomplete URL in a saved search is not a cover. */ }
+}
+
+export function proxyImageUrl(value?: string): string | undefined {
+  const url = webUrl(value);
+  if (!url || !COVER_HOSTS.has(url.hostname)) return;
+  url.protocol = 'https:';
+  url.hash = '';
+  return '/api/proxy-image?url=' + encodeURIComponent(url.href);
+}
+
+/** Stored URLs first, then a platform cover derived from the original video link. */
+export function videoCoverSources(video: { url: string; cover?: string; thumbnail?: string }): string[] {
+  const sources = new Set([proxyImageUrl(video.cover), proxyImageUrl(video.thumbnail)]);
+  const url = webUrl(video.url);
+  if (url) {
+    const [, route, id] = url.pathname.split('/');
+    if (['www.bilibili.com', 'm.bilibili.com', 'bilibili.com'].includes(url.hostname) && route === 'video'
+      && /^(?:BV[A-Za-z0-9]{10}|av[1-9][0-9]{0,18})$/.test(id ?? '')) {
+      sources.add('/api/proxy-image?bili_id=' + id);
+    } else {
+      let ytId: string | null = null;
+      if (url.hostname === 'youtu.be') ytId = route;
+      if (['youtube.com', 'www.youtube.com', 'm.youtube.com'].includes(url.hostname)) {
+        ytId = route === 'watch' ? url.searchParams.get('v') : ['shorts', 'embed', 'live'].includes(route) ? id : null;
+      }
+      if (ytId && /^[A-Za-z0-9_-]{11}$/.test(ytId)) sources.add(proxyImageUrl('https://i.ytimg.com/vi/' + ytId + '/hqdefault.jpg'));
     }
-  };
-  es.onerror = () => {
-    onError?.();
-    es.close();
-  };
-  return es;
-}
-
-export async function downloadFile(filename: string): Promise<void> {
-  const response = await fetch(`/api/download/${encodeURIComponent(filename)}`);
-  if (!response.ok) throw await responseError(response, '下载失败');
-  const blob = await response.blob();
-  const objectUrl = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = objectUrl;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
-}
-
-export function proxyImageUrl(url: string): string {
-  if (!url) return '/product-logo.png';
-  if (url.includes('bilibili.com') || url.includes('hdslb.com')) {
-    return `/api/proxy-image?url=${encodeURIComponent(url)}`;
   }
-  return url;
+  return [...sources].filter((source): source is string => source !== undefined);
 }
 
-export function extractBilibiliUrl(text: string): string {
-  const match = text.match(/https?:\/\/[^\s]+/);
-  return match ? match[0] : text;
-}

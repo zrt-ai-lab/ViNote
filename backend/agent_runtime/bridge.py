@@ -138,7 +138,7 @@ class ToolBridge:
                 expected = ('Bearer ' + owner.token).encode('ascii')
                 if len(auth) != 1 or not hmac.compare_digest(auth[0].encode('utf-8'), expected):
                     return self.reply(401, {'error': 'unauthorized'})
-                if self.path not in {'/tools/video_search', '/tools/generate_notes'}:
+                if self.path not in {'/tools/video_search', '/tools/import_video'}:
                     return self.reply(404, {'error': 'unknown_tool'})
                 try:
                     lengths = self.headers.get_all('Content-Length', [])

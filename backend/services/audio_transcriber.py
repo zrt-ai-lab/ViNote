@@ -109,7 +109,7 @@ class AudioTranscriber:
             logger.error(f"转录失败: {str(e)}")
             raise Exception(f"转录失败: {str(e)}")
     
-    def _do_whisper_transcribe(self, model, audio_path: str, language: Optional[str]):
+    def _do_whisper_transcribe(self, model, audio_path: str, language: Optional[str], on_segment=None):
         """
         执行实际的转录操作（在线程中运行）
         
@@ -142,36 +142,14 @@ class AudioTranscriber:
             condition_on_previous_text=whisper_config.condition_on_previous_text
         )
         
-        # 收集所有segment并打印时间段信息
         segments_list = []
-        segment_count = 0
-        
-        logger.info("=" * 60)
-        logger.info("🎬 开始逐段处理音频")
-        logger.info("=" * 60)
-        
         for segment in segments_generator:
-            segment_count += 1
-            start_time = self._format_time(segment.start)
-            end_time = self._format_time(segment.end)
-            duration = segment.end - segment.start
-            text_preview = segment.text.strip()[:50] + "..." if len(segment.text.strip()) > 50 else segment.text.strip()
-            
-            # 打印每个segment的详细信息
-            logger.info(f"📝 片段 #{segment_count:03d} | {start_time} → {end_time} | 时长: {duration:.1f}s")
-            logger.info(f"   内容: {text_preview}")
-            logger.info("-" * 60)
-            
             segments_list.append(segment)
-        
-        logger.info("=" * 60)
-        logger.info(f"✅ 处理完成！共 {segment_count} 个片段")
-        logger.info("=" * 60)
-        
+            if on_segment:
+                on_segment(segment, info, len(segments_list))
         return segments_list, info
 
     def _do_funasr_transcribe(self, model, audio_path: str, language: Optional[str]):
-        model_id = self.config.model
         result = model.generate(
             input=[audio_path],
             cache={},

@@ -1,11 +1,13 @@
-# ============================================
-# ViNote Docker Compose 部署配置
-# ============================================
-# 使用方法:
-#   1. 复制 .env.example 为 .env 并填写配置
-#   2. docker compose up -d
-#   3. 访问 http://localhost:8999
-# ============================================
+# ViNote 2.0 · Docker Compose
+#
+#   docker compose up -d --build        # 内置 SQLite，零配置
+#
+#   # 改用 PostgreSQL + pgvector（同一条命令里带上连接串即可）：
+#   DATABASE_URL=postgresql://vinote:vinote@postgres:5432/vinote \
+#     docker compose --profile postgres up -d --build
+#
+# 打开 http://localhost:8999 ，在「设置」页面填写大模型即可使用。
+# .env 可选；需要时 cp .env.example .env 后修改。
 
 services:
   vinote:
@@ -14,31 +16,50 @@ services:
       dockerfile: Dockerfile
       args:
         ASR_PROVIDER: ${ASR_PROVIDER:-whisper}
-    image: vinote:latest
+    image: vinote:2.0
     container_name: vinote
     restart: unless-stopped
     ports:
       - "${APP_BIND_HOST:-127.0.0.1}:${APP_PORT:-8999}:8999"
     env_file:
-      - .env
+      - path: .env
+        required: false
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
     environment:
-      - PYTHONUNBUFFERED=1
+      APP_HOST: 0.0.0.0
+      # 启用 postgres profile 时自动连到下面的数据库；否则留空使用 SQLite
+      DATABASE_URL: ${DATABASE_URL:-}
+      PYTHONUNBUFFERED: "1"
     volumes:
-      # 持久化临时文件（下载的音频、转录结果等）
-      - vinote-temp:/app/temp
-      # 持久化应用数据（任务记录等）
-      - vinote-data:/app/data
-      # 可选：挂载 B站 cookies 文件（启用前请先创建 bilibili_cookies.txt）
-      # - ./bilibili_cookies.txt:/app/bilibili_cookies.txt:ro
+      # 数据库、上传文件、转录与产物、页面里保存的模型配置和 Cookie 都在这里
+      - vinote-data:/app/temp
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8999/health"]
       interval: 30s
       timeout: 10s
-      start_period: 15s
+      start_period: 20s
       retries: 3
 
+  postgres:
+    profiles: ["postgres"]
+    image: pgvector/pgvector:pg16
+    container_name: vinote-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: vinote
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-vinote}
+      POSTGRES_DB: vinote
+    volumes:
+      - vinote-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vinote -d vinote"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
 volumes:
-  vinote-temp:
-    driver: local
   vinote-data:
-    driver: local
+  vinote-pg:

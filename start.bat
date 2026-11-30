@@ -4,7 +4,7 @@ setlocal EnableExtensions EnableDelayedExpansion
 
 cd /d "%~dp0"
 set "VIRTUAL_ENV="
-set "VERSION=1.4.0"
+set "VERSION=2.0.0"
 
 if exist VERSION (
     for /f "usebackq delims=" %%v in ("VERSION") do (
@@ -20,7 +20,6 @@ echo ━━━━━━━━━━━━━━━━━━━━━━━━━
 echo.
 
 call :check_deps || goto :fail
-call :setup_env || goto :fail
 call :read_config || goto :fail
 call :install_backend || goto :fail
 call :build_frontend || goto :fail
@@ -79,20 +78,6 @@ for /f "delims=" %%v in ('node -p "process.versions.node"') do set "NODEVER=%%v"
 echo [√] Python %PYVER% ^| Node %NODEVER% ^| ffmpeg 已就绪
 exit /b 0
 
-:setup_env
-if not exist .env (
-    if not exist .env.example (
-        echo [X] .env 和 .env.example 均不存在
-        exit /b 1
-    )
-    copy .env.example .env >nul
-    echo [!] .env 不存在，已从 .env.example 复制。请编辑 .env 后重新运行 start.bat
-    echo [!] 基础界面可在 OPENAI_API_KEY 为空时启动，但 AI 生成能力不可用
-    exit /b 2
-)
-echo [√] .env 已就绪
-exit /b 0
-
 :read_config
 set "APP_HOST=127.0.0.1"
 set "APP_PORT=8999"
@@ -109,8 +94,8 @@ if errorlevel 1 (
     echo [X] APP_PORT 必须是 1-65535 的数字
     exit /b 1
 )
-if "%OPENAI_API_KEY_VALUE%"=="" (
-    echo [!] OPENAI_API_KEY 为空，AI 总结、问答和翻译功能不可用
+if "%OPENAI_API_KEY_VALUE%"=="" if not exist temp\ai-config.json (
+    echo [i] 还没有配置大模型：启动后在「设置」页面填写即可，转录和检索不受影响
 )
 exit /b 0
 

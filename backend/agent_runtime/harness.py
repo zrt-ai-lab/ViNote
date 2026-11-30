@@ -24,6 +24,78 @@ class AgentCleanupError(AgentRuntimeError):
     """The session must remain blocked because owned work did not stop safely."""
 
 
+def _public_runtime_progress(event: object, tool_names: dict[str, str]) -> str | None:
+    """Turn SDK lifecycle facts into short, safe user-visible progress text.
+
+    The SDK notification stream also contains prompts, tool arguments/results,
+    provider metadata, and other runtime details. Only the allow-listed fields
+    below are exposed to the browser. Token text is handled separately.
+    """
+    if not isinstance(event, dict):
+        return None
+    event_type = event.get('type')
+    data = event.get('data')
+    if not isinstance(data, dict):
+        data = {}
+
+    if event_type == 'turn/start':
+        return '正在开始搜索请求…'
+    if event_type == 'step/start':
+        step = data.get('step')
+        return f'正在执行第 {step} 步…' if isinstance(step, int) else '正在执行搜索步骤…'
+    if event_type == 'step/end':
+        step = data.get('step')
+        return f'第 {step} 步已完成' if isinstance(step, int) else '搜索步骤已完成'
+    if event_type == 'tool/call':
+        name = data.get('name')
+        call_id = data.get('callId')
+        if isinstance(call_id, str) and isinstance(name, str):
+            tool_names[call_id] = name
+        if name == 'video_search':
+            return '正在调用视频搜索工具…'
+        if name == 'import_video':
+            return '正在调用视频导入工具…'
+        return '正在执行搜索工具…'
+    if event_type == 'tool/result':
+        source = data.get('message')
+        source = source.get('source') if isinstance(source, dict) else None
+        call_id = source.get('callId') if isinstance(source, dict) else data.get('callId')
+        name = tool_names.get(call_id) if isinstance(call_id, str) else None
+        if name == 'video_search':
+            return '视频搜索已返回，正在整理结果…'
+        if name == 'import_video':
+            return '视频导入任务已提交'
+        return '搜索工具已返回'
+    return None
+
+
+def _assistant_text_deltas(event: object) -> list[str]:
+    """Extract text chunks from both legacy and dsh 0.2 assistant events."""
+    if not isinstance(event, dict):
+        return []
+    data = event.get('data')
+    if not isinstance(data, dict):
+        return []
+    if event.get('type') == 'assistant/chunk':
+        chunk = data.get('chunk')
+        if isinstance(chunk, dict) and chunk.get('type') == 'text-delta' and isinstance(chunk.get('text'), str):
+            return [chunk['text']]
+        return []
+    if event.get('type') != 'assistant/message':
+        return []
+    stream = data.get('stream')
+    if not isinstance(stream, list):
+        return []
+    text: list[str] = []
+    for item in stream:
+        if not isinstance(item, dict) or item.get('type') != 'text-chunks':
+            continue
+        texts = item.get('texts')
+        if isinstance(texts, list):
+            text.extend(value for value in texts if isinstance(value, str) and value)
+    return text
+
+
 class HarnessRuntime:
     def __init__(
         self, config, home: Path, *, timeout=300, max_steps=8,
@@ -48,6 +120,7 @@ class HarnessRuntime:
     ) -> str:
         # Only generated repository ids cross the subprocess/tool boundary.
         session_id = str(UUID(session_id))
+        emit({'type': 'thinking', 'content': '正在连接搜索模型…'})
         runtime = bridge = work = temporary_home = owned_process = None
         stop = threading.Event()
         lifecycle_lock = threading.Lock()
@@ -57,6 +130,16 @@ class HarnessRuntime:
             if not stop.is_set():
                 emit({'type': 'text_chunk', 'content': text})
 
+        def publish_progress(message):
+            if not stop.is_set():
+                emit({'type': 'thinking', 'content': message})
+
+        def publish_tool_start():
+            # Text streamed before a tool call is the model narrating its plan, not the answer.
+            if not stop.is_set():
+                emit({'type': 'tool_start'})
+
+        tool_names: dict[str, str] = {}
         def notify(notification):
             if stop.is_set() or notification.method != 'session.event':
                 return
@@ -64,12 +147,15 @@ class HarnessRuntime:
             if not isinstance(payload, dict) or payload.get('sessionId') != session_id:
                 return
             event = payload.get('event')
-            if not isinstance(event, dict) or event.get('type') != 'assistant/chunk':
+            if not isinstance(event, dict):
                 return
-            data = event.get('data')
-            chunk = data.get('chunk') if isinstance(data, dict) else None
-            if isinstance(chunk, dict) and chunk.get('type') == 'text-delta' and isinstance(chunk.get('text'), str):
-                loop.call_soon_threadsafe(publish, chunk['text'])
+            for text in _assistant_text_deltas(event):
+                loop.call_soon_threadsafe(publish, text)
+            if event.get('type') == 'tool/call':
+                loop.call_soon_threadsafe(publish_tool_start)
+            progress = _public_runtime_progress(event, tool_names)
+            if progress:
+                loop.call_soon_threadsafe(publish_progress, progress)
 
         def run_sdk():
             nonlocal owned_process

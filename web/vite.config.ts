@@ -8,6 +8,7 @@ export default defineConfig({
     proxy: {
       '/api': 'http://localhost:8999',
       '/static': 'http://localhost:8999',
+      '/health': 'http://localhost:8999',
     },
   },
   build: {

@@ -30,21 +30,23 @@ class V2AssetAPITests(unittest.TestCase):
         app.include_router(ingestion_router)
         self.client = resources.enter_context(TestClient(app))
 
-    def create_asset(self):
+    def create_asset(self, suffix: str = ""):
         payload = {
             "title": "Video lesson", "source_type": "url",
-            "source_uri": "https://example.com/video", "platform": "example",
-            "platform_video_id": "vid-1", "content_hash": "digest-1", "duration_ms": 4500,
+            "source_uri": "https://example.com/video" + suffix, "platform": "example",
+            "platform_video_id": "vid-1" + suffix, "content_hash": "digest-1", "duration_ms": 4500,
         }
         response = self.client.post("/api/v2/assets", json=payload)
         self.assertEqual(response.status_code, 201, response.text)
-        asset = response.json()
+        body = response.json()
+        self.assertFalse(body["duplicate"])
+        asset = {key: value for key, value in body.items() if key != "duplicate"}
         self.assertEqual({key: asset[key] for key in payload}, payload)
         return asset
 
     def test_asset_detail_and_recycle_bin(self):
         asset = self.create_asset()
-        other = self.create_asset()  # Same title must not merge related records.
+        other = self.create_asset('-2')  # Same title must not merge related records.
         asset_id = asset["id"]
         url = f"/api/v2/assets/{asset_id}"
 
@@ -60,9 +62,10 @@ class V2AssetAPITests(unittest.TestCase):
 
         self.assertEqual(self.client.get(url).json(), {
             **asset, "artifacts": [], "segments": [], "highlights": [], "flashcards": [], "jobs": [],
+            "knowledge_pending": [], "chapters": [], "summary": "",
         })
         related = asyncio.run(seed())
-        self.assertEqual(self.client.get(url).json(), {**asset, **related})
+        self.assertEqual(self.client.get(url).json(), {**asset, **related, "knowledge_pending": [], "chapters": [{"title": "Video transcript", "summary": "", "start_ms": 100, "end_ms": 500, "kind": "section"}], "summary": ""})
         job_url = f"/api/v2/jobs/{related['jobs'][0]['id']}"
         deleted = self.client.delete(url)
         self.assertEqual((deleted.status_code, deleted.content), (204, b""))
@@ -75,8 +78,62 @@ class V2AssetAPITests(unittest.TestCase):
         restored = self.client.post(f"{url}/restore")
         self.assertEqual(restored.status_code, 200)
         self.assertEqual(restored.json(), asset)
-        self.assertEqual(self.client.get(url).json(), {**asset, **related})
+        self.assertEqual(self.client.get(url).json(), {**asset, **related, "knowledge_pending": [], "chapters": [{"title": "Video transcript", "summary": "", "start_ms": 100, "end_ms": 500, "kind": "section"}], "summary": ""})
         self.assertEqual(self.client.get(job_url).json(), related["jobs"][0])
+
+    def test_trash_lists_restores_and_purges_with_children(self):
+        keep, drop, other = self.create_asset('-a'), self.create_asset('-b'), self.create_asset('-c')
+        asyncio.run(content.create_flashcard(drop["id"], "Q?", "A"))
+        for item in (keep, drop):
+            self.assertEqual(self.client.delete(f"/api/v2/assets/{item['id']}").status_code, 204)
+
+        trash = self.client.get("/api/v2/trash").json()
+        self.assertEqual(trash["retention_days"], 30)
+        self.assertEqual({row["id"] for row in trash["items"]}, {keep["id"], drop["id"]})
+        self.assertTrue(all(row["deleted_at"] for row in trash["items"]))
+
+        self.assertEqual(self.client.post("/api/v2/trash/purge", json={}).status_code, 400)
+        self.assertEqual(self.client.post("/api/v2/trash/purge", json={"asset_ids": [drop["id"], other["id"]]}).json(), {"deleted": 1})
+        self.assertEqual(asyncio.run(content.list_flashcards(drop["id"])), [])
+        self.assertEqual(self.client.post(f"/api/v2/assets/{drop['id']}/restore").status_code, 404)
+        self.assertEqual(self.client.get(f"/api/v2/assets/{other['id']}").status_code, 200)
+
+        self.assertEqual(self.client.post(f"/api/v2/assets/{keep['id']}/restore").status_code, 200)
+        self.assertEqual(self.client.get("/api/v2/trash").json()["items"], [])
+        self.client.delete(f"/api/v2/assets/{keep['id']}")
+        self.assertEqual(self.client.post("/api/v2/trash/purge", json={"all": True}).json(), {"deleted": 1})
+        self.assertEqual({row["id"] for row in self.client.get("/api/v2/assets").json()}, {other["id"]})
+
+    def test_the_same_video_is_never_imported_twice(self):
+        first = self.create_asset()
+        again = self.client.post("/api/v2/assets", json={
+            "title": "重名的另一个标题", "source_type": "url", "source_uri": first["source_uri"],
+        })
+        self.assertEqual(again.status_code, 200, again.text)
+        body = again.json()
+        self.assertTrue(body["duplicate"])
+        self.assertEqual(body["id"], first["id"])
+        self.assertEqual([row["id"] for row in self.client.get("/api/v2/assets").json()], [first["id"]])
+
+        # A Bilibili link keeps its identity no matter how the URL is written.
+        one = self.client.post("/api/v2/assets", json={
+            "title": "课", "source_type": "url",
+            "source_uri": "https://www.bilibili.com/video/BV1rpWjevEip/?spm_id_from=333.999",
+        }).json()
+        two = self.client.post("/api/v2/assets", json={
+            "title": "课 第二遍", "source_type": "url",
+            "source_uri": "https://www.bilibili.com/video/BV1rpWjevEip",
+        })
+        self.assertEqual(two.status_code, 200)
+        self.assertEqual(two.json()["id"], one["id"])
+        self.assertEqual(len(self.client.get("/api/v2/assets").json()), 2)
+
+        # Deleting it lets the same link be imported again.
+        self.client.delete(f"/api/v2/assets/{one['id']}")
+        self.assertEqual(self.client.post("/api/v2/assets", json={
+            "title": "再导入", "source_type": "url",
+            "source_uri": "https://www.bilibili.com/video/BV1rpWjevEip",
+        }).status_code, 201)
 
     def test_job_event_cursor_is_exclusive_and_scoped_to_job(self):
         asset_id = self.create_asset()["id"]

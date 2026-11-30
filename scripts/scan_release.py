@@ -90,6 +90,14 @@ def clean_value(value: str) -> str:
     return value.strip("\"'`")
 
 
+def is_code_reference(raw: str) -> bool:
+    """A variable or call such as clearKey / payload.get("api_key") is code, not a credential."""
+    value = raw.strip().rstrip(",;")
+    if value[:1] in {'"', "'", chr(96)}:
+        return False
+    return bool(re.fullmatch(r"[A-Za-z_][A-Za-z_.]*(?:\(.*\))?\)?", value)) and not re.search(r"\d{3}", value)
+
+
 def is_placeholder(value: str) -> bool:
     lowered = clean_value(value).lower()
     if lowered in PLACEHOLDER_VALUES:
@@ -125,7 +133,7 @@ def scan_line(path: str, line: str) -> set[str]:
 
     for match in ASSIGNMENT.finditer(line):
         value = clean_value(match.group("value"))
-        if len(value) >= 8 and not is_placeholder(value):
+        if len(value) >= 8 and not is_placeholder(value) and not is_code_reference(match.group("value")):
             categories.add("provider-secret")
 
     for match in OPENAI_SETTING.finditer(line):

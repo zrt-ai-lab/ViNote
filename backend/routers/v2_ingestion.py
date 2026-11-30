@@ -1,14 +1,74 @@
-"""2.0 source import and transcription job endpoints."""
-import asyncio
-import json
+"""2.0 source import, managed media playback, and transcription endpoints."""
+from pathlib import Path
+
 from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
 
 from backend.repositories import assets, content
-from backend.domain import JobStatus
 from backend.repositories import jobs
 from backend.services import v2_ingestion
 
 router = APIRouter(prefix="/api/v2", tags=["v2 ingestion"])
+
+MANAGED_VIDEO_EXTENSIONS = {".mp4", ".mov", ".mkv", ".webm"}
+MANAGED_AUDIO_EXTENSIONS = {".mp3", ".wav", ".m4a"}
+MANAGED_MEDIA_EXTENSIONS = MANAGED_VIDEO_EXTENSIONS | MANAGED_AUDIO_EXTENSIONS
+MANAGED_MEDIA_TYPES = {
+    ".mp4": "video/mp4",
+    ".mov": "video/quicktime",
+    ".mkv": "video/x-matroska",
+    ".webm": "video/webm",
+    ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
+    ".m4a": "audio/mp4",
+}
+
+
+def _managed_media_path(asset: dict) -> tuple[Path, str] | None:
+    """Return a regular, in-root uploaded media file without exposing its path."""
+    if asset.get("source_type") != "upload" or not asset.get("source_uri"):
+        return None
+    root = v2_ingestion.UPLOAD_DIR.resolve()
+    candidate = Path(asset["source_uri"])
+    suffix = candidate.suffix.lower()
+    if not candidate.is_absolute() or suffix not in MANAGED_MEDIA_EXTENSIONS:
+        return None
+    try:
+        if candidate.parent.resolve(strict=True) != root or candidate.is_symlink():
+            return None
+    except (OSError, RuntimeError, ValueError):
+        return None
+    try:
+        resolved = candidate.resolve(strict=True)
+    except (OSError, RuntimeError, ValueError):
+        return None
+    if resolved.parent != root or not resolved.is_file():
+        return None
+    return resolved, MANAGED_MEDIA_TYPES[suffix]
+
+
+async def _serve_managed_media(asset_id: str):
+    asset = await assets.get(asset_id)
+    if asset is None:
+        raise HTTPException(status_code=404, detail="找不到媒体资产")
+    media = _managed_media_path(asset)
+    if media is None:
+        raise HTTPException(status_code=404, detail="该资产没有可播放的受管媒体")
+    path, media_type = media
+    return FileResponse(
+        path,
+        media_type=media_type,
+        headers={
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.api_route("/assets/{asset_id}/media", methods=["GET", "HEAD"])
+async def serve_managed_media(asset_id: str):
+    """Stream only an active uploaded audio/video asset; FileResponse handles Range."""
+    return await _serve_managed_media(asset_id)
 
 
 @router.post("/assets/upload", status_code=201)
@@ -17,40 +77,27 @@ async def upload_asset(file: UploadFile = File(...)):
         asset, job = await v2_ingestion.create_upload_asset(file)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    if (file.filename or '').lower().endswith(('.srt', '.vtt')):
-        await _process_subtitle_job(job["id"], asset["id"], saved_path=asset["source_uri"])
-    elif (file.filename or '').lower().endswith(('.mp3', '.wav', '.m4a', '.mp4', '.mov', '.mkv', '.webm')):
-        import asyncio
-        asyncio.create_task(v2_ingestion.process_media_job(job["id"], asset["id"], asset["source_uri"] or ""))
+    v2_ingestion.schedule_job(job, asset['source_uri'])
     return {"asset": asset, "job": job}
-
-
-async def _process_subtitle_job(job_id: str, asset_id: str, *, saved_path: str | None):
-    try:
-        claimed = await jobs.transition(job_id, JobStatus.QUEUED, JobStatus.RUNNING, stage="parsing")
-        if claimed is None or not saved_path:
-            return
-        rows = v2_ingestion.parse_subtitle_file(saved_path)
-        for row in rows:
-            await content.create_segment(asset_id, **row)
-        artifact_path = v2_ingestion.UPLOAD_DIR / f"{asset_id}.transcript.json"
-        artifact_path.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
-        await content.create_artifact(asset_id, "transcript", path=str(artifact_path), job_id=job_id)
-        await jobs.transition(job_id, JobStatus.RUNNING, JobStatus.COMPLETED, stage="persisted")
-    except Exception as exc:
-        current = await jobs.get(job_id)
-        if current and current["status"] == JobStatus.RUNNING.value:
-            await jobs.transition(job_id, JobStatus.RUNNING, JobStatus.FAILED, error=str(exc))
 
 
 @router.post("/assets/{asset_id}/jobs", status_code=201)
 async def create_job(asset_id: str):
-    if await assets.get(asset_id) is None:
-        raise HTTPException(status_code=404, detail="Asset not found")
-    try:
-        return await v2_ingestion.create_transcription_job(asset_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    from backend.services.import_video import supported_url
+    asset = await assets.get(asset_id)
+    if asset is None:
+        raise HTTPException(404, '找不到视频')
+    source = asset['source_uri']; remote = asset['source_type'] == 'url'
+    if not source or (remote and not supported_url(source)) or (not remote and asset['source_type'] != 'upload'):
+        raise HTTPException(422, '无法处理此来源，请重新上传或添加视频链接')
+    async with v2_ingestion.retry_lock:
+        if await content.list_segments(asset_id): raise HTTPException(409, '已有转录原文')
+        for job in await jobs.list_jobs(asset_id):
+            if job['kind']=='transcribe' and job['status'] in ('queued','running','cancel_requested'):
+                return job
+        job = await jobs.create(asset_id,'transcribe')
+        v2_ingestion.schedule_job(job,source,is_url=remote)
+        return job
 
 
 @router.get("/assets/{asset_id}/segments")

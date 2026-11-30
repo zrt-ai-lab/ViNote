@@ -1,0 +1,62 @@
+.track {
+  position: relative;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--color-ink) 7%, transparent);
+}
+
+.fill {
+  position: relative;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--color-transcript), var(--color-brand) 45%, var(--color-chat));
+  transition: width 600ms var(--ease-spring);
+}
+
+.live .fill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.65), transparent);
+  background-size: 50% 100%;
+  background-repeat: no-repeat;
+  animation: sweep 1.6s ease-in-out infinite;
+}
+
+.indeterminate {
+  position: absolute;
+  inset-block: 0;
+  width: 34%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, transparent, var(--color-brand), var(--color-chat), transparent);
+  animation: slide 1.4s ease-in-out infinite;
+}
+
+.completed .fill { background: linear-gradient(90deg, var(--color-map), var(--color-success)); }
+.failed .fill { background: linear-gradient(90deg, var(--color-warning), var(--color-danger)); }
+
+.timeline { position: relative; display: grid; gap: 10px; padding-left: 18px; }
+.timeline::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 6px;
+  bottom: 6px;
+  width: 2px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, var(--color-line), transparent);
+}
+.dot {
+  position: absolute;
+  left: -18px;
+  top: 5px;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: var(--color-card);
+  box-shadow: inset 0 0 0 2.5px var(--dot, var(--color-ink-4));
+}
+
+@keyframes sweep { from { background-position: -60% 0; } to { background-position: 160% 0; } }
+@keyframes slide { from { left: -34%; } to { left: 100%; } }

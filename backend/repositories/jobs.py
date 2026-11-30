@@ -1,14 +1,17 @@
 """Job state operations and a durable, cursor-based event history."""
+import json
+
 from backend.db.connection import get_db
 from backend.domain import JobStatus, validate_job_transition
 
 from ._sqlite import fetch_one, new_id, read_all, read_one
 
 
-async def _record_event(db, job: dict) -> None:
+async def _record_event(db, job: dict, message=None, progress=None, preview=None) -> None:
     async with db.execute(
-        "INSERT INTO job_events (job_id, status, stage, error, attempt) VALUES (?, ?, ?, ?, ?)",
-        (job["id"], job["status"], job["stage"], job["error"], job["attempt"]),
+        "INSERT INTO job_events (job_id, status, stage, error, attempt, message, progress, preview_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (job["id"], job["status"], job["stage"], job["error"], job["attempt"],
+         message, progress, json.dumps(preview, ensure_ascii=False) if preview else None),
     ):
         pass
 
@@ -34,10 +37,16 @@ async def list_jobs(asset_id: str) -> list[dict]:
     )
 
 
-async def list_events(job_id: str, *, after_id: int = 0) -> list[dict]:
-    return await read_all(
-        "SELECT * FROM job_events WHERE job_id = ? AND id > ? ORDER BY id", (job_id, after_id),
-    )
+async def list_events(job_id: str, *, after_id: int = 0, limit: int = -1) -> list[dict]:
+    sql = "SELECT * FROM job_events WHERE job_id = ? AND id > ? ORDER BY id"
+    params: tuple = (job_id, after_id)
+    if limit >= 0:
+        sql, params = sql + " LIMIT ?", params + (limit,)
+    rows = await read_all(sql, params)
+    for row in rows:
+        preview = row.pop('preview_json')
+        row['preview'] = json.loads(preview) if preview else None
+    return rows
 
 
 async def transition(
@@ -54,25 +63,26 @@ async def transition(
     return await _update_state(job_id, expected, target, stage, error, retry, expected_attempt)
 
 
-async def set_stage(job_id: str, stage: str, *, expected_attempt: int) -> dict | None:
+async def set_stage(job_id: str, stage: str, *, expected_attempt: int, message: str | None = None,
+                    progress: float | None = None, preview: dict | None = None) -> dict | None:
     """Record a progress event for the current running attempt."""
     return await _update_state(
-        job_id, JobStatus.RUNNING, JobStatus.RUNNING, stage, None, False, expected_attempt,
+        job_id, JobStatus.RUNNING, JobStatus.RUNNING, stage, None, False, expected_attempt, message, progress, preview,
     )
 
 
-async def _update_state(job_id, expected, target, stage, error, retry, expected_attempt):
+async def _update_state(job_id, expected, target, stage, error, retry, expected_attempt, message=None, progress=None, preview=None):
     async with get_db() as db:
         job = await fetch_one(
             db, """UPDATE processing_jobs
                    SET status = ?, stage = CASE WHEN ? THEN NULL ELSE coalesce(?, stage) END,
                        error = ?, attempt = attempt + ?, updated_at = datetime('now')
-                   WHERE id = ? AND status = ? AND (? IS NULL OR attempt = ?)
+                   WHERE id = ? AND status = ? AND (CAST(? AS INTEGER) IS NULL OR attempt = ?)
                    RETURNING *""",
-            (target.value, retry, stage, None if retry else error, retry, job_id,
+            (target.value, retry, stage, None if retry else error, int(retry), job_id,
              expected.value, expected_attempt, expected_attempt),
         )
         if job is not None:
-            await _record_event(db, job)
+            await _record_event(db, job, message, progress, preview)
             await db.commit()
         return job

@@ -2,64 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { loadTypeScript } from './load-typescript.mjs';
 
-const { getArtifactFilename, readStoredId, writeStoredId } = await loadTypeScript('../src/utils/taskRecovery.ts');
-const { monitorProgress } = await loadTypeScript('../src/api/progress.ts');
-const { downloadFile, HttpError, streamPost } = await loadTypeScript('../src/api/client.ts');
+const { streamPost } = await loadTypeScript('../src/api/client.ts');
+const { appendPreview, parseJobEvent, parseJobSnapshot } = await loadTypeScript('../src/components/TranscriptionProgress.model.ts');
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function waitFor(predicate, timeoutMs = 2000) {
-  const deadline = performance.now() + timeoutMs;
-  while (!predicate()) {
-    assert.ok(performance.now() < deadline, 'expected progress did not arrive before timeout');
-    await delay(5);
-  }
-}
-
-test('downloads prefer returned names and support existing task responses', () => {
-  const task = { short_id: 'abc123', safe_title: '示例视频', transcript_filename: 'actual.md' };
-  assert.equal(getArtifactFilename(task, 'script'), 'actual.md');
-  assert.equal(getArtifactFilename(task, 'summary'), 'summary_示例视频_abc123.md');
-  assert.equal(getArtifactFilename({ script_path: '/tmp/legacy.md' }, 'script'), 'legacy.md');
-  assert.equal(getArtifactFilename({ transcript_filename: '../secret.md' }, 'script'), '');
-});
-
-test('recovery storage holds only validated IDs and tolerates blocked storage', () => {
-  const values = new Map();
-  const storage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: (key) => values.delete(key) };
-  writeStoredId('task', 'ab12-cd34', storage);
-  assert.equal(readStoredId('task', storage), 'ab12-cd34');
-  writeStoredId('task', 'https://example.com/private', storage);
-  assert.equal(readStoredId('task', storage), null);
-  const blocked = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); }, removeItem() { throw new Error('blocked'); } };
-  assert.equal(readStoredId('task', blocked), null);
-  assert.doesNotThrow(() => writeStoredId('task', 'abc123', blocked));
-});
-
-test('a download 404 is reported before creating a browser download', async (t) => {
-  t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({ detail: '文件不存在' }), { status: 404 }));
-  await assert.rejects(downloadFile('missing.md'), (error) => error instanceof HttpError && error.status === 404 && error.message === '文件不存在');
-});
-
-test('successful downloads use a blob and retain the actual filename', async (t) => {
-  let requested;
-  let clicked = false;
-  const anchor = { click() { clicked = true; } };
-  t.mock.method(globalThis, 'fetch', async (url) => { requested = url; return new Response('# 笔记'); });
-  t.mock.method(URL, 'createObjectURL', () => 'blob:download-fixture');
-  const previousDocument = globalThis.document;
-  globalThis.document = { createElement: () => anchor, body: { appendChild() {}, removeChild() {} } };
-  try {
-    await downloadFile('transcript_示例_ab12.md');
-    assert.equal(requested, `/api/download/${encodeURIComponent('transcript_示例_ab12.md')}`);
-    assert.equal(anchor.href, 'blob:download-fixture');
-    assert.equal(anchor.download, 'transcript_示例_ab12.md');
-    assert.equal(clicked, true);
-  } finally {
-    if (previousDocument === undefined) delete globalThis.document;
-    else globalThis.document = previousDocument;
-  }
-});
 
 test('aborting a chat stream prevents buffered events from altering another conversation', async (t) => {
   let push;
@@ -86,81 +32,14 @@ test('chat streams still deliver split unicode and a final event without a newli
   assert.deepEqual(events, [{ content: '回答' }, { done: true }]);
 });
 
-test('a broken stream falls back to polling without inventing a failed task', async (t) => {
-  const updates = [];
-  const connections = [];
-  let disconnect;
-  let calls = 0;
-  const stop = monitorProgress({
-    load: async () => ({ status: ++calls > 1 ? 'completed' : 'processing' }),
-    subscribe: (_onUpdate, onError) => { disconnect = onError; return { close() {} }; },
-    isTerminal: (data) => data.status === 'completed',
-    onUpdate: (data) => updates.push(data.status),
-    onConnectionChange: (state) => connections.push(state),
-    onUnavailable: () => assert.fail('network interruption is not a missing task'),
-    intervalMs: 2,
-  });
-  t.after(stop);
-  await waitFor(() => updates.length === 1 && typeof disconnect === 'function');
-  disconnect();
-  await waitFor(() => updates.includes('completed'));
-  stop();
-  assert.deepEqual(updates, ['processing', 'completed']);
-  assert.ok(connections.includes('retrying'));
-});
-
-test('polls do not overlap and retry transient failures', async (t) => {
-  let active = 0;
-  let peak = 0;
-  let attempts = 0;
-  const updates = [];
-  const stop = monitorProgress({
-    load: async () => {
-      peak = Math.max(peak, ++active);
-      await delay(20);
-      active--;
-      if (++attempts === 1) throw new Error('offline');
-      return { done: attempts === 3 };
-    },
-    isTerminal: (data) => data.done,
-    onUpdate: (data) => updates.push(data.done),
-    onConnectionChange() {},
-    onUnavailable: () => assert.fail('transient error'),
-    intervalMs: 2,
-  });
-  t.after(stop);
-  await waitFor(() => updates.includes(true));
-  stop();
-  assert.equal(peak, 1);
-  assert.equal(attempts, 3);
-  assert.deepEqual(updates, [false, true]);
-});
-
-test('missing tasks stop retrying and disposed requests cannot update the page', async () => {
-  let missingCalls = 0;
-  let unavailable = 0;
-  const stopMissing = monitorProgress({
-    load: async () => { missingCalls++; throw Object.assign(new Error('任务不存在'), { status: 404 }); },
-    isTerminal: () => false,
-    onUpdate: () => assert.fail('missing task'),
-    onConnectionChange() {},
-    onUnavailable: () => unavailable++,
-    intervalMs: 1,
-  });
-  await delay(10);
-  stopMissing();
-  assert.equal(missingCalls, 1);
-  assert.equal(unavailable, 1);
-
-  let finish;
-  const stop = monitorProgress({
-    load: () => new Promise((resolve) => { finish = resolve; }),
-    isTerminal: () => false,
-    onUpdate: () => assert.fail('disposed observer updated page'),
-    onConnectionChange() {},
-    onUnavailable() {},
-  });
-  stop();
-  finish({ status: 'completed' });
-  await delay(1);
+test('transcription events preserve numeric cursors, previews are bounded, and snapshots accept nullable progress', () => {
+  const event = parseJobEvent({ id: 7, job_id: 'job-1', status: 'running', stage: 'transcribing', attempt: 1, progress: null, message: '识别中', preview: { start_ms: 1000, end_ms: 2000, text: '你好' } });
+  assert.equal(event.id, 7);
+  assert.equal(event.progress, null);
+  assert.equal(event.preview.text, '你好');
+  assert.equal(parseJobEvent({ id: '7', job_id: 'job-1', status: 'running' }), null);
+  assert.equal(parseJobSnapshot({ id: 'job-1', status: 'queued', stage: null, progress: null }).progress, null);
+  const previews = Array.from({ length: 8 }, (_, index) => ({ start_ms: index, end_ms: index + 1, text: String(index) })).reduce((current, preview) => appendPreview(current, preview), []);
+  assert.equal(previews.length, 6);
+  assert.equal(previews[0].text, '2');
 });

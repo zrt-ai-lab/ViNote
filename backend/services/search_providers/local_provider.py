@@ -3,7 +3,6 @@ import html
 import logging
 import math
 import re
-from pathlib import Path
 from typing import Any, Dict, List
 from urllib.parse import urlsplit
 
@@ -16,9 +15,9 @@ try:
 except ImportError:
     YoutubeDL = None
 
+from backend.config.settings import get_settings
+
 logger = logging.getLogger(__name__)
-PROJECT_ROOT = Path(__file__).parent.parent.parent.parent
-BILIBILI_COOKIES = PROJECT_ROOT / "bilibili_cookies.txt"
 
 
 class _QuietLogger:
@@ -212,7 +211,8 @@ class LocalSearchProvider(SearchProvider):
                     continue
                 videos.append(self._video(
                     title, f"https://www.bilibili.com/video/{bvid}", item.get("pic"),
-                    "bilibili", item.get("description"), item.get("duration"),
+                    "bilibili", item.get("description"),
+                    self._format_duration(self._duration_seconds(item.get("duration"))),
                     item.get("author"), item.get("play"),
                 ))
             if window and len(videos) == previous_count:
@@ -224,6 +224,8 @@ class LocalSearchProvider(SearchProvider):
         return videos
 
     def _get_bilibili_search_cookies(self) -> Dict[str, str]:
+        # Re-read on every search so a cookie saved or cleared in the settings page applies at once.
+        self._bilibili_cookies = self._load_bilibili_cookies()
         if self._bilibili_cookies:
             return dict(self._bilibili_cookies)
         # A normal homepage visit establishes Bilibili's public visitor session.
@@ -276,10 +278,11 @@ class LocalSearchProvider(SearchProvider):
     @staticmethod
     def _load_bilibili_cookies() -> Dict[str, str]:
         cookies = {}
-        if not BILIBILI_COOKIES.exists():
+        path = get_settings().BILIBILI_COOKIES
+        if not path.exists():
             return cookies
         try:
-            with BILIBILI_COOKIES.open(encoding="utf-8") as handle:
+            with path.open(encoding="utf-8") as handle:
                 for line in handle:
                     line = line.strip()
                     if line.startswith("#HttpOnly_"):
@@ -292,6 +295,20 @@ class LocalSearchProvider(SearchProvider):
         except (OSError, UnicodeError) as exc:
             logger.warning("Could not load configured Bilibili cookies (%s)", type(exc).__name__)
         return cookies
+
+    @staticmethod
+    def _duration_seconds(value):
+        """Seconds from a number, or from Bilibili's "mm:ss" / "hh:mm:ss" text where minutes may exceed 59."""
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, (int, float)):
+            return value
+        if isinstance(value, str) and re.fullmatch(r"\d{1,5}(?::\d{1,2}){1,2}", value.strip()):
+            total = 0
+            for part in value.strip().split(":"):
+                total = total * 60 + int(part)
+            return total
+        return None
 
     @staticmethod
     def _format_duration(seconds) -> str:

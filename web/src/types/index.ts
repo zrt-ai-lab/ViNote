@@ -109,6 +109,12 @@ export interface ChatMessage {
   videos?: AgentVideo[];
   videosByPlatform?: Record<string, AgentVideo[]>;
   thinking?: string[];
+  error?: string;
+  imported?: {
+    asset_id: string;
+    job_id: string;
+    title: string;
+  };
   progress?: { percent: number; message: string };
   notesResult?: AgentNotesData;
   generationId?: string;

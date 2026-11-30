@@ -1,5 +1,5 @@
 # ============================================
-# ViNote Docker 多阶段构建
+# ViNote 2.0 · 多阶段构建（前端 Vite → 后端 uv）
 # ============================================
 
 # ---------- Stage 1: 前端构建 ----------
@@ -45,10 +45,9 @@ COPY --from=frontend-builder /app/static-build ./static-build/
 
 # 复制其他必要文件
 COPY .env.example ./
-COPY cookies.txt.example ./
 
 # 创建数据目录
-RUN mkdir -p /app/temp/downloads /app/temp/backups /app/data
+RUN mkdir -p /app/temp
 
 # 环境变量
 ENV PYTHONUNBUFFERED=1
@@ -61,4 +60,4 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
     CMD curl -f http://localhost:8999/health || exit 1
 
 # 启动命令
-CMD ["uv", "run", "--no-sync", "uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8999", "--log-level", "warning"]
+CMD ["uv", "run", "--no-sync", "uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8999", "--workers", "1", "--log-level", "warning"]

@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.repositories import assets
 from backend.services import v2_assets
+from backend.services.import_video import start_url_job, supported_url
 
 router = APIRouter(prefix="/api/v2", tags=["v2 assets"])
 SQLITE_INT_MAX = 2**63 - 1
@@ -29,18 +30,19 @@ async def list_assets(include_deleted: bool = False):
 
 
 @router.post("/assets", status_code=201)
-async def create_asset(payload: AssetCreate):
-    # The source URI is metadata. Registration never fetches or opens it.
+async def create_asset(payload: AssetCreate, response: Response):
+    if payload.source_type != 'url' and payload.source_uri:
+        raise HTTPException(422, '本地媒体请通过文件上传导入')
+    if payload.source_type == 'url':
+        existing = await assets.find_by_source(payload.source_uri)
+        if existing is not None:
+            # Same video already imported: open it instead of transcribing it again.
+            response.status_code = 200
+            return {**existing, "duplicate": True}
     asset = await assets.create(**payload.model_dump())
-    from urllib.parse import urlparse
-    supported_url = payload.source_type == "url" and urlparse(payload.source_uri or "").hostname in {"youtube.com", "www.youtube.com", "youtu.be", "bilibili.com", "www.bilibili.com", "b23.tv"}
-    if payload.source_uri and (payload.source_type != "url" or supported_url):
-        import asyncio
-        from backend.repositories import jobs
-        from backend.services.v2_ingestion import process_media_job
-        job = await jobs.create(asset["id"], "transcribe")
-        asyncio.create_task(process_media_job(job["id"], asset["id"], payload.source_uri, is_url=payload.source_type == "url"))
-    return asset
+    if payload.source_type == 'url' and supported_url(payload.source_uri):
+        await start_url_job(asset)
+    return {**asset, "duplicate": False}
 
 
 @router.get("/assets/{asset_id}")
@@ -63,6 +65,27 @@ async def restore_asset(asset_id: str):
     if asset is None:
         raise HTTPException(status_code=404, detail="Asset not found in recycle bin")
     return asset
+
+
+class TrashPurge(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    asset_ids: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(default_factory=list, max_length=500)
+    all: bool = False
+
+
+@router.get("/trash")
+async def list_trash():
+    return await v2_assets.list_trash()
+
+
+@router.post("/trash/purge")
+async def purge_trash(payload: TrashPurge):
+    """Permanently delete recycle-bin items: {"asset_ids": [...]} or {"all": true}."""
+    if not payload.all and not payload.asset_ids:
+        raise HTTPException(status_code=400, detail="请选择要彻底删除的资产")
+    ids = None if payload.all else list(dict.fromkeys(payload.asset_ids))
+    return {"deleted": await v2_assets.purge_assets(ids)}
 
 
 @router.get("/jobs/{job_id}")

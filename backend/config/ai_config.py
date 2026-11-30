@@ -4,6 +4,7 @@ AI模型统一配置
 """
 from dataclasses import dataclass, field
 from typing import Optional, get_args
+import json
 import os
 from pathlib import Path
 from dotenv import load_dotenv
@@ -16,6 +17,8 @@ _REASONING_EFFORT_VALUES = frozenset(
     for value in (get_args(member) or (member,))
     if isinstance(value, str)
 )
+_SAVED_CONFIG_NAME = "ai-config.json"
+_config_source = "environment"
 
 # 加载环境变量
 PROJECT_ROOT = Path(__file__).parent.parent.parent
@@ -46,11 +49,6 @@ class WhisperConfig:
     def __post_init__(self):
         if self.temperature is None:
             self.temperature = [0.0, 0.2, 0.4]
-        
-        # 从环境变量读取模型大小
-        env_model_size = os.getenv("WHISPER_MODEL_SIZE")
-        if env_model_size:
-            self.model_size = env_model_size
 
 
 @dataclass
@@ -104,11 +102,6 @@ class ASRConfig:
             except ValueError:
                 pass
         
-        if self.provider == "whisper":
-            env_whisper_model = os.getenv("WHISPER_MODEL_SIZE")
-            if env_whisper_model:
-                self.model = env_whisper_model
-        
         if not self.model:
             if self.provider == "whisper":
                 self.model = "base"
@@ -128,42 +121,31 @@ class ASRConfig:
 @dataclass
 class OpenAIConfig:
     """OpenAI API配置"""
+    # Nothing is assumed: the model only exists once the user configures all three.
     api_key: Optional[str] = None
-    base_url: str = "https://api.openai.com/v1"
-    model: str = "gpt-4o"
+    base_url: str = ""
+    model: str = ""
     reasoning_effort: Optional[str] = None
-    
-    # 通用参数
-    default_temperature: float = 0.3
-    default_max_tokens: int = 4000
-    
-    # 专用参数
-    optimization_temperature: float = 0.1
-    optimization_max_tokens: int = 4000
-    
-    summary_temperature: float = 0.3
-    summary_max_tokens: int = 3500
-    
-    translation_temperature: float = 0.1
-    translation_max_tokens: int = 4000
+    # Knowledge-base vectors: "" picks an embedding model from the gateway, "off" disables.
+    embedding_model: str = ""
     
     qa_temperature: float = 0.3
-    qa_max_tokens: int = 1500
+    # Reasoning models spend part of this budget thinking before they answer.
+    qa_max_tokens: int = 4096
     
-    # 重试配置
-    max_retries: int = 3
     timeout: int = 60
     
     def __post_init__(self):
         # 从环境变量读取
-        self.api_key = os.getenv("OPENAI_API_KEY")
-        env_base_url = os.getenv("OPENAI_BASE_URL")
-        if env_base_url:
-            self.base_url = env_base_url
-        
-        env_model = os.getenv("OPENAI_MODEL")
-        if env_model:
-            self.model = env_model
+        key = os.getenv("OPENAI_API_KEY")
+        self.api_key = key.strip() if key and key.strip() else None
+        self.base_url = os.getenv("OPENAI_BASE_URL", "").strip().rstrip("/")
+        self.model = os.getenv("OPENAI_MODEL", "").strip()
+        self.embedding_model = os.getenv("EMBEDDING_MODEL", self.embedding_model).strip()
+
+        qa_budget = os.getenv("QA_MAX_TOKENS", "").strip()
+        if qa_budget.isdigit() and 256 <= int(qa_budget) <= 32768:
+            self.qa_max_tokens = int(qa_budget)
 
         effort = os.getenv("OPENAI_REASONING_EFFORT", self.reasoning_effort)
         if effort is not None and not isinstance(effort, str):
@@ -174,41 +156,15 @@ class OpenAIConfig:
     
     @property
     def is_configured(self) -> bool:
-        """检查API是否已配置"""
-        return bool(self.api_key)
+        """地址、密钥、模型三项齐全才算配置好"""
+        return bool(self.api_key and self.base_url and self.model)
 
 
 @dataclass
 class AIServiceConfig:
-    """AI服务统一配置"""
+    """ASR and chat-model configuration used by the running app."""
     asr: ASRConfig
     openai: OpenAIConfig
-    
-    # 文本处理配置
-    max_chars_per_chunk: int = 4000
-    max_paragraph_chars: int = 400
-    max_transcript_length: int = 8000
-    
-    # 语言映射
-    supported_languages: dict = None
-    
-    def __post_init__(self):
-        if self.supported_languages is None:
-            self.supported_languages = {
-                "zh": "中文（简体）",
-                "zh-tw": "中文（繁体）",
-                "en": "English",
-                "ja": "日本語",
-                "ko": "한국어",
-                "fr": "Français",
-                "de": "Deutsch",
-                "es": "Español",
-                "it": "Italiano",
-                "pt": "Português",
-                "ru": "Русский",
-                "ar": "العربية",
-                "hi": "हिन्दी"
-            }
 
 
 # 创建全局配置实例
@@ -216,6 +172,74 @@ ai_config = AIServiceConfig(
     asr=ASRConfig(),
     openai=OpenAIConfig()
 )
+
+
+def _saved_config_path() -> Path:
+    return PROJECT_ROOT / "temp" / _SAVED_CONFIG_NAME
+
+
+def load_saved_openai_config() -> None:
+    """Apply the local UI override after environment defaults are loaded."""
+    global _config_source
+    path = _saved_config_path()
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, OSError, json.JSONDecodeError):
+        return
+    if not isinstance(payload, dict):
+        return
+    config = ai_config.openai
+    for key in ("base_url", "model", "reasoning_effort"):
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            setattr(config, key, value.strip())
+    embedding = payload.get("embedding_model")
+    if isinstance(embedding, str):
+        config.embedding_model = embedding.strip()
+    api_key = payload.get("api_key")
+    if isinstance(api_key, str) and api_key:
+        config.api_key = api_key
+    _config_source = "page"
+
+
+def save_openai_config(*, base_url: str, model: str, reasoning_effort: str | None,
+                       api_key: str | None = None, clear_api_key: bool = False,
+                       embedding_model: str | None = None) -> None:
+    """Persist only local model settings; the file is private and never returned."""
+    global _config_source
+    config = ai_config.openai
+    config.base_url = base_url
+    config.model = model
+    config.reasoning_effort = reasoning_effort or None
+    if embedding_model is not None:
+        config.embedding_model = embedding_model.strip()
+    if clear_api_key:
+        config.api_key = None
+    elif api_key:
+        config.api_key = api_key
+    path = _saved_config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps({
+        "base_url": config.base_url,
+        "model": config.model,
+        "reasoning_effort": config.reasoning_effort,
+        "embedding_model": config.embedding_model,
+        "api_key": config.api_key or "",
+    }, ensure_ascii=False), encoding="utf-8")
+    try:
+        os.chmod(temporary, 0o600)
+    except OSError:
+        pass
+    temporary.replace(path)
+    _config_source = "page"
+
+
+def get_openai_config_source() -> str:
+    return _config_source
+
+
+load_saved_openai_config()
 
 
 def get_asr_config() -> ASRConfig:
@@ -231,13 +255,3 @@ def get_whisper_config() -> WhisperConfig:
 def get_openai_config() -> OpenAIConfig:
     """获取OpenAI配置"""
     return ai_config.openai
-
-
-def get_ai_config() -> AIServiceConfig:
-    """获取完整AI配置"""
-    return ai_config
-
-
-def get_language_name(lang_code: str) -> str:
-    """获取语言名称"""
-    return ai_config.supported_languages.get(lang_code, lang_code)

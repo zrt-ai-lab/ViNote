@@ -2,25 +2,39 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { loadTypeScript } from './load-typescript.mjs';
 
-const { getSearchSessionId, restoreSearchMessages, createSessionGuard, groupSearchVideos, updateSearchMessage, getNoteWarnings } = await loadTypeScript('../src/pages/searchAgentSession.ts');
+const { getLegacySearchSessionId, getRecentSearchSessionIds, rememberSearchSessionId, getSearchSessionUrl, readSearchRoute, isSearchSessionId, restoreSearchMessages, groupSearchVideos } = await loadTypeScript('../src/pages/searchAgentSession.ts');
 
-test('search session IDs survive remounts and storage contains only the opaque ID', () => {
-  const values = new Map();
-  const storage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
-  const first = getSearchSessionId(storage);
-  assert.match(first, /^[A-Za-z0-9_-]{1,128}$/);
-  assert.equal(getSearchSessionId(storage), first);
-  assert.deepEqual([...values.values()], [first]);
+test('URL session identity is explicit and ask is a navigation command', () => {
+  const id = 'session_fixture_1';
+  assert.equal(isSearchSessionId(id), true);
+  assert.equal(getSearchSessionUrl(id), '/search?session=session_fixture_1');
+  assert.equal(getSearchSessionUrl(id, '找 Python 视频'), '/search?session=session_fixture_1&ask=%E6%89%BE+Python+%E8%A7%86%E9%A2%91');
 });
 
-test('invalid stored IDs and unavailable storage do not block search', () => {
-  const writes = [];
-  const invalid = { getItem: () => '../../private', setItem: (_key, value) => writes.push(value) };
-  const valid = getSearchSessionId(invalid);
-  assert.match(valid, /^[A-Za-z0-9_-]{1,128}$/);
-  assert.deepEqual(writes, [valid]);
-  const blocked = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } };
-  assert.match(getSearchSessionId(blocked), /^[A-Za-z0-9_-]{1,128}$/);
+test('route parsing rejects duplicate or malformed session parameters', () => {
+  assert.deepEqual(readSearchRoute(new URLSearchParams('session=first&session=second')), { sessionId: null, ask: null });
+  assert.deepEqual(readSearchRoute(new URLSearchParams('session=../private&ask=search')), { sessionId: null, ask: 'search' });
+  assert.deepEqual(readSearchRoute(new URLSearchParams('session=stable&ask=  search  ')), { sessionId: 'stable', ask: 'search' });
+});
+
+test('legacy fixed ID is explicit and recent storage contains IDs only', () => {
+  const values = new Map([['vinote-search-session-id', 'legacy-session']]);
+  const storage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+  assert.equal(getLegacySearchSessionId(storage), 'legacy-session');
+  assert.deepEqual(getRecentSearchSessionIds(storage), []);
+  assert.deepEqual(rememberSearchSessionId('new-session', storage), ['new-session']);
+  assert.deepEqual(rememberSearchSessionId('legacy-session', storage), ['legacy-session', 'new-session']);
+  assert.deepEqual(getRecentSearchSessionIds(storage), ['legacy-session', 'new-session']);
+  assert.equal(values.get('vinote-search-recent-session-ids'), '["legacy-session","new-session"]');
+  assert.equal(values.get('vinote-search-session-id'), 'legacy-session');
+});
+
+test('recent sessions are bounded, deduplicated, and reject non IDs', () => {
+  const values = new Map();
+  const storage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+  for (let index = 0; index < 12; index += 1) rememberSearchSessionId('session-' + index, storage);
+  assert.equal(getRecentSearchSessionIds(storage).length, 8);
+  assert.deepEqual(rememberSearchSessionId('../bad', storage), getRecentSearchSessionIds(storage));
 });
 
 test('history restoration preserves roles and attaches last videos only once', () => {
@@ -39,6 +53,24 @@ test('history restoration preserves roles and attaches last videos only once', (
   assert.equal(restored[1].timestamp.toISOString(), '2026-09-05T01:02:03.000Z');
 });
 
+test('history restoration keeps each assistant turn videos and avoids the legacy latest fallback', () => {
+  const first = [{ title: 'First', url: 'https://example.com/first', platform: 'youtube' }];
+  const second = [{ title: 'Second', url: 'https://example.com/second', platform: 'bilibili' }];
+  const restored = restoreSearchMessages({
+    session_id: 'fixture',
+    messages: [
+      { role: 'user', content: 'First' },
+      { role: 'assistant', content: 'One', videos: first },
+      { role: 'user', content: 'Second' },
+      { role: 'assistant', content: 'Two', videos: second },
+    ],
+    videos: second,
+  });
+  assert.deepEqual(restored[1].allVideos, first);
+  assert.deepEqual(restored[3].allVideos, second);
+  assert.equal(restored.filter((message) => message.allVideos).length, 2);
+});
+
 test('an empty session remains empty and videos without text still render', () => {
   assert.deepEqual(restoreSearchMessages({ messages: [], videos: [] }), []);
   const videos = [{ title: 'Video', url: 'https://example.com/1' }];
@@ -49,68 +81,3 @@ test('an empty session remains empty and videos without text still render', () =
   assert.deepEqual(restored[0].videosByPlatform.unknown, videos);
 });
 
-test('session invalidation rejects old restoration and stream callbacks but allows new work', () => {
-  const guard = createSessionGuard();
-  const oldRequest = guard.capture();
-  assert.equal(oldRequest(), true);
-  guard.invalidate();
-  const newRequest = guard.capture();
-  assert.equal(oldRequest(), false);
-  assert.equal(newRequest(), true);
-  guard.invalidate();
-  assert.equal(newRequest(), false);
-});
-
-test('concurrent note and chat streams only update their own assistant message', () => {
-  const messages = [
-    { id: 'user', role: 'user', content: 'Search' },
-    { id: 'note-one', role: 'assistant', content: '' },
-    { id: 'note-two', role: 'assistant', content: '' },
-    { id: 'chat', role: 'assistant', content: '' },
-  ];
-  const current = createSessionGuard().capture();
-  let updated = updateSearchMessage(messages, 'note-one', (message) => ({ ...message, progress: 30, generationId: 'gen-one' }), current);
-  updated = updateSearchMessage(updated, 'note-two', (message) => ({ ...message, notesResult: { summary: 'Second note' }, generationId: 'gen-two' }), current);
-  updated = updateSearchMessage(updated, 'chat', (message) => ({ ...message, content: 'Chat answer' }), current);
-  assert.equal(updated[1].progress, 30);
-  assert.equal(updated[1].generationId, 'gen-one');
-  assert.equal(updated[1].notesResult, undefined);
-  assert.equal(updated[1].content, '');
-  assert.equal(updated[2].notesResult.summary, 'Second note');
-  assert.equal(updated[2].progress, undefined);
-  assert.equal(updated[2].generationId, 'gen-two');
-  assert.equal(updated[3].content, 'Chat answer');
-  assert.equal(updated[3].notesResult, undefined);
-  assert.equal(messages[1].progress, undefined);
-  assert.equal(updateSearchMessage(updated, 'user', () => assert.fail('user message changed'), current), updated);
-});
-
-test('queued updates cannot repopulate a cleared session or mutate a newer session', () => {
-  const guard = createSessionGuard();
-  const oldRequest = guard.capture();
-  const cleared = [];
-  guard.invalidate();
-  assert.equal(updateSearchMessage(cleared, 'old', () => assert.fail('cleared message recreated'), oldRequest), cleared);
-  const newer = [{ id: 'old', role: 'assistant', content: 'new session' }];
-  assert.equal(updateSearchMessage(newer, 'old', () => assert.fail('new session changed'), oldRequest), newer);
-  assert.equal(updateSearchMessage(newer, 'missing', () => assert.fail('missing message created'), guard.capture()), newer);
-});
-
-test('a later empty video list removes earlier cards from the same response', () => {
-  const videos = [{ title: 'Old video', url: 'https://example.com/1', platform: 'youtube' }];
-  const messages = [{ id: 'chat', role: 'assistant', allVideos: videos, videosByPlatform: groupSearchVideos(videos) }];
-  const updated = updateSearchMessage(messages, 'chat', (message) => ({
-    ...message, allVideos: [], videosByPlatform: groupSearchVideos([]),
-  }), createSessionGuard().capture());
-  assert.deepEqual(updated[0].allVideos, []);
-  assert.deepEqual(Object.keys(updated[0].videosByPlatform), []);
-  assert.equal(messages[0].allVideos.length, 1);
-});
-
-test('note warnings distinguish generated files from failed library persistence', () => {
-  assert.equal(getNoteWarnings({ persisted: true }), '');
-  assert.equal(getNoteWarnings({}), '');
-  const text = getNoteWarnings({ persisted: false, warnings: ['摘要使用降级结果', '摘要使用降级结果'] });
-  assert.match(text, /文件已生成，但未保存到笔记库/);
-  assert.equal(text.split('摘要使用降级结果').length, 2);
-});

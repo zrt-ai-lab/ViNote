@@ -1,76 +1,75 @@
-import { useEffect, useState, useCallback } from 'react';
-import { CheckCircle, AlertCircle, Info, X } from 'lucide-react';
 import clsx from 'clsx';
-import { setToastHandler, type ToastType } from './toastStore';
+import { CircleAlert, CircleCheck, Info, X } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { spring } from '../ui/motion';
+import { setToastHandler, type ToastOptions, type ToastType } from './toastStore';
 
 interface ToastItem {
   id: number;
   message: string;
   type: ToastType;
-  leaving?: boolean;
+  action?: ToastOptions['action'];
 }
+
+const META: Record<ToastType, { icon: typeof Info; hue: string }> = {
+  success: { icon: CircleCheck, hue: 'hue-success' },
+  error: { icon: CircleAlert, hue: 'hue-danger' },
+  info: { icon: Info, hue: 'hue-brand' },
+};
 
 let nextId = 0;
 
 export default function Toast() {
   const [items, setItems] = useState<ToastItem[]>([]);
+  const timers = useRef(new Map<number, number>());
 
-  const addToast = useCallback((message: string, type: ToastType) => {
-    const id = nextId++;
-    setItems((prev) => [...prev, { id, message, type }]);
-    setTimeout(() => {
-      setItems((prev) => prev.map((t) => (t.id === id ? { ...t, leaving: true } : t)));
-      setTimeout(() => {
-        setItems((prev) => prev.filter((t) => t.id !== id));
-      }, 300);
-    }, 3000);
+  const remove = useCallback((id: number) => {
+    const timer = timers.current.get(id);
+    if (timer) window.clearTimeout(timer);
+    timers.current.delete(id);
+    setItems((previous) => previous.filter((item) => item.id !== id));
   }, []);
 
+  const add = useCallback((message: string, type: ToastType, options?: ToastOptions) => {
+    const id = nextId++;
+    setItems((previous) => [...previous.slice(-2), { id, message, type, action: options?.action }]);
+    timers.current.set(id, window.setTimeout(() => remove(id), options?.duration ?? (options?.action ? 6500 : 3200)));
+  }, [remove]);
+
   useEffect(() => {
-    setToastHandler(addToast);
+    const pending = timers.current;
+    setToastHandler(add);
     return () => {
       setToastHandler(null);
+      pending.forEach((timer) => window.clearTimeout(timer));
+      pending.clear();
     };
-  }, [addToast]);
-
-  const removeToast = (id: number) => {
-    setItems((prev) => prev.map((t) => (t.id === id ? { ...t, leaving: true } : t)));
-    setTimeout(() => {
-      setItems((prev) => prev.filter((t) => t.id !== id));
-    }, 300);
-  };
-
-  const icons = {
-    success: <CheckCircle size={16} className="text-emerald-600" />,
-    error: <AlertCircle size={16} className="text-red-600" />,
-    info: <Info size={16} className="text-[var(--color-accent)]" />,
-  };
+  }, [add]);
 
   return (
-    <div className="fixed top-4 right-4 z-[200] flex flex-col gap-2 pointer-events-none">
-      {items.map((item) => (
-        <div
-          key={item.id}
-          className={clsx(
-            'pointer-events-auto flex items-center gap-2.5 px-4 py-3 rounded-lg shadow-lg border bg-white min-w-[280px] max-w-[400px]',
-            item.type === 'success' && 'border-emerald-200',
-            item.type === 'error' && 'border-red-200',
-            item.type === 'info' && 'border-blue-200',
-          )}
-          style={{
-            animation: item.leaving ? 'toast-out 0.3s ease forwards' : 'toast-in 0.3s ease',
-          }}
-        >
-          {icons[item.type]}
-          <span className="flex-1 text-sm text-gray-700">{item.message}</span>
-          <button
-            onClick={() => removeToast(item.id)}
-            className="text-gray-400 hover:text-gray-600 shrink-0"
-          >
-            <X size={14} />
-          </button>
-        </div>
-      ))}
+    <div className="pointer-events-none fixed inset-x-0 top-[70px] z-[200] flex flex-col items-center gap-2 px-4 lg:top-5" aria-live="polite">
+      <AnimatePresence initial={false}>
+        {items.map((item) => {
+          const { icon: Icon, hue } = META[item.type];
+          return (
+            <motion.div
+              key={item.id} layout
+              initial={{ opacity: 0, y: -22, scale: 0.9 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -12, scale: 0.94, transition: { duration: 0.18 } }}
+              transition={spring.bouncy}
+              role={item.type === 'error' ? 'alert' : 'status'}
+              className={clsx('glass-strong pointer-events-auto flex min-h-[46px] max-w-[min(560px,100%)] items-center gap-3 rounded-full py-1.5 pl-3 pr-1.5', hue)}
+            >
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full hue-soft"><Icon size={16} className="hue-text" strokeWidth={2.3} /></span>
+              <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{item.message}</span>
+              {item.action && (
+                <button type="button" onClick={() => { item.action?.onClick(); remove(item.id); }} className="btn btn-soft btn-sm shrink-0 rounded-full hue-brand">{item.action.label}</button>
+              )}
+              <button type="button" onClick={() => remove(item.id)} aria-label="关闭提示" className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-ink-3 transition hover:bg-ink/[0.06] hover:text-ink"><X size={13} /></button>
+            </motion.div>
+          );
+        })}
+      </AnimatePresence>
     </div>
   );
 }

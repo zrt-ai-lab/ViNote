@@ -1,12 +1,29 @@
 import type { AgentVideo } from '../types';
 
-const storageKey = 'vinote-search-session-id';
 type SessionStorage = Pick<Storage, 'getItem' | 'setItem'>;
+const SESSION_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+const LEGACY_SESSION_STORAGE_KEY = 'vinote-search-session-id';
+const RECENT_SESSION_STORAGE_KEY = 'vinote-search-recent-session-ids';
+const MAX_RECENT_SESSIONS = 8;
 
 export interface SearchSessionSnapshot {
   session_id: string;
-  messages: { role: 'user' | 'assistant'; content: string }[];
+  title?: string;
+  messages: {
+    role: 'user' | 'assistant';
+    content: string;
+    steps?: string[];
+    videos?: AgentVideo[];
+    video_start?: number;
+    imported?: { asset_id: string; job_id: string; title: string };
+  }[];
   videos: AgentVideo[];
+  updated_at?: string;
+}
+
+export interface SearchSessionSummary {
+  session_id: string;
+  title: string;
   updated_at?: string;
 }
 
@@ -15,27 +32,78 @@ interface RestoredMessage {
   role: 'user' | 'assistant';
   content: string;
   timestamp: Date;
+  thinking?: string[];
+  videos?: AgentVideo[];
   videosByPlatform?: Record<string, AgentVideo[]>;
   allVideos?: AgentVideo[];
+  videoStart?: number;
+  imported?: { asset_id: string; job_id: string; title: string };
 }
 
-export function getSearchSessionId(storage?: SessionStorage): string {
-  let target: SessionStorage | undefined;
+function safeStorage(storage?: SessionStorage): SessionStorage | undefined {
   try {
-    target = storage ?? window.localStorage;
-    const existing = target.getItem(storageKey);
-    if (existing && /^[A-Za-z0-9_-]{1,128}$/.test(existing)) return existing;
+    return storage ?? globalThis.localStorage;
   } catch {
-    // Storage can be blocked; an in-memory session must still work.
+    return undefined;
   }
-  const id = globalThis.crypto?.randomUUID?.()
-    ?? `session_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
+}
+
+/** Read the old fixed session only when the caller explicitly asks for it. */
+export function getLegacySearchSessionId(storage?: SessionStorage): string | null {
+  const target = safeStorage(storage);
   try {
-    target?.setItem(storageKey, id);
+    const value = target?.getItem(LEGACY_SESSION_STORAGE_KEY);
+    return isSearchSessionId(value) ? value : null;
   } catch {
-    // Persist only the opaque ID, never messages, videos or model settings.
+    return null;
   }
-  return id;
+}
+
+export function getRecentSearchSessionIds(storage?: SessionStorage): string[] {
+  const target = safeStorage(storage);
+  if (!target) return [];
+  try {
+    const parsed = JSON.parse(target.getItem(RECENT_SESSION_STORAGE_KEY) ?? '[]');
+    if (!Array.isArray(parsed)) return [];
+    return [...new Set(parsed.filter((value): value is string => isSearchSessionId(value)))].slice(0, MAX_RECENT_SESSIONS);
+  } catch {
+    return [];
+  }
+}
+
+/** Persist only opaque session IDs; transcript, prompts, and results stay server-side. */
+export function rememberSearchSessionId(sessionId: string, storage?: SessionStorage): string[] {
+  if (!isSearchSessionId(sessionId)) return getRecentSearchSessionIds(storage);
+  const next = [sessionId, ...getRecentSearchSessionIds(storage).filter((value) => value !== sessionId)].slice(0, MAX_RECENT_SESSIONS);
+  const target = safeStorage(storage);
+  try {
+    target?.setItem(RECENT_SESSION_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Recent-session navigation still works when storage is unavailable.
+  }
+  return next;
+}
+
+export function getSearchSessionUrl(sessionId: string, ask?: string): string {
+  const params = new URLSearchParams({ session: sessionId });
+  if (ask?.trim()) params.set('ask', ask.trim());
+  return '/search?' + params.toString();
+}
+
+export function isSearchSessionId(value: string | null | undefined): value is string {
+  return typeof value === 'string' && SESSION_PATTERN.test(value);
+}
+
+export function readSearchRoute(params: URLSearchParams): { sessionId: string | null; ask: string | null } {
+  const values = params.getAll('session');
+  return {
+    sessionId: values.length === 1 && isSearchSessionId(values[0]) ? values[0] : null,
+    ask: params.get('ask')?.trim() || null,
+  };
+}
+
+export function createSearchSessionId(): string {
+  return globalThis.crypto?.randomUUID?.() ?? ['session', Date.now(), Math.random().toString(36).slice(2, 11)].join('_');
 }
 
 export function groupSearchVideos(videos: AgentVideo[]): Record<string, AgentVideo[]> {
@@ -47,55 +115,31 @@ export function groupSearchVideos(videos: AgentVideo[]): Record<string, AgentVid
   return grouped;
 }
 
-export function updateSearchMessage<T extends { id: string; role: string }>(
-  messages: T[], messageId: string, updater: (message: T) => T, isCurrent: () => boolean,
-): T[] {
-  if (!isCurrent()) return messages;
-  const index = messages.findIndex((message) => message.id === messageId && message.role === 'assistant');
-  if (index < 0) return messages;
-  const copy = [...messages];
-  copy[index] = updater(copy[index]);
-  return copy;
-}
-
-export function getNoteWarnings(result: { persisted?: boolean; warnings?: string[] }): string {
-  const warnings = Array.isArray(result.warnings)
-    ? result.warnings.filter((warning) => typeof warning === 'string' && warning.trim())
-    : [];
-  if (result.persisted === false) warnings.unshift('文件已生成，但未保存到笔记库。');
-  return warnings.length ? `\n\n${[...new Set(warnings)].map((warning) => `⚠️ ${warning}`).join('\n\n')}` : '';
-}
-
 export function restoreSearchMessages(session: SearchSessionSnapshot): RestoredMessage[] {
   const timestamp = new Date(session.updated_at || Date.now());
   const validTimestamp = Number.isNaN(timestamp.getTime()) ? new Date() : timestamp;
+  const hasPerTurnVideos = session.messages.some((message) => message.role === 'assistant' && Array.isArray(message.videos));
   const messages: RestoredMessage[] = session.messages.map((message, index) => ({
     id: `restored-${index}`,
     role: message.role,
     content: message.content,
     timestamp: validTimestamp,
+    ...(Array.isArray(message.steps) ? { thinking: message.steps } : {}),
+    ...(Array.isArray(message.videos)
+      ? { videos: message.videos, allVideos: message.videos, videosByPlatform: groupSearchVideos(message.videos), videoStart: message.video_start ?? 0 }
+      : {}),
+    ...(message.imported ? { imported: message.imported } : {}),
   }));
-  if (session.videos.length > 0) {
+  if (!hasPerTurnVideos && session.videos.length > 0) {
     let target = messages.length - 1;
     while (target >= 0 && messages[target].role !== 'assistant') target--;
     if (target < 0) {
       target = messages.length;
       messages.push({ id: `restored-${target}`, role: 'assistant', content: '', timestamp: validTimestamp });
     }
+    messages[target].videos = session.videos;
     messages[target].allVideos = session.videos;
     messages[target].videosByPlatform = groupSearchVideos(session.videos);
   }
   return messages;
-}
-
-/** A successful clear or unmount invalidates every older async callback. */
-export function createSessionGuard() {
-  let generation = 0;
-  return {
-    capture() {
-      const captured = generation;
-      return () => captured === generation;
-    },
-    invalidate() { generation++; },
-  };
 }

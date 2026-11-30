@@ -106,17 +106,6 @@ check_deps() {
     log "Python ${python_version} | Node ${node_version} | ffmpeg ${ffmpeg_version}"
 }
 
-setup_env() {
-    if [ ! -f .env ]; then
-        [ -f .env.example ] || err ".env 和 .env.example 均不存在"
-        cp .env.example .env
-        warn ".env 不存在，已从 .env.example 复制。请编辑 .env 后重新运行 ./start.sh"
-        warn "基础界面可在 OPENAI_API_KEY 为空时启动，但 AI 生成能力不可用"
-        exit 2
-    fi
-    log ".env 已就绪"
-}
-
 validate_config() {
     APP_HOST="$(read_env_value APP_HOST "127.0.0.1")"
     APP_PORT="$(read_env_value APP_PORT "8999")"
@@ -126,8 +115,8 @@ validate_config() {
         err "APP_PORT 必须是 1-65535 的数字"
     fi
 
-    if [ -z "$OPENAI_API_KEY_VALUE" ]; then
-        warn "OPENAI_API_KEY 为空，AI 总结、问答和翻译功能不可用"
+    if [ -z "$OPENAI_API_KEY_VALUE" ] && [ ! -f temp/ai-config.json ]; then
+        log "还没有配置大模型：启动后在「设置」页面填写即可，转录和检索不受影响"
     fi
 }
 
@@ -141,7 +130,8 @@ install_backend() {
         funasr|qwen3) extras+=(--extra "$asr_provider") ;;
         *) err "ASR_PROVIDER 必须为 whisper、funasr 或 qwen3" ;;
     esac
-    uv sync --frozen "${extras[@]}" || err "uv sync --frozen 失败"
+    # macOS 自带 bash 3.2 在 set -u 下展开空数组会报错，所以按需展开
+    uv sync --frozen ${extras[@]+"${extras[@]}"} || err "uv sync --frozen 失败"
     # 后续 uv run 保留刚刚按配置安装的可选依赖。
     export UV_NO_SYNC=1
     log "后端依赖安装完成"
@@ -193,7 +183,6 @@ main() {
     echo ""
 
     check_deps
-    setup_env
     validate_config
     install_backend
     build_frontend

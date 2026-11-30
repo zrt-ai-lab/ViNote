@@ -36,29 +36,41 @@ app = FastAPI(title="ViNote", version=VERSION, lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
-    allow_credentials=settings.CORS_CREDENTIALS,
-    allow_methods=settings.CORS_METHODS,
-    allow_headers=settings.CORS_HEADERS,
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
-from backend.routers import search_agent, v2_assets, v2_dashboard, v2_ingestion, v2_knowledge, v2_tasks
+from backend.routers import (job_stream, media_proxy, search_agent, settings, v2_assets, v2_dashboard, v2_highlights,
+                             v2_import, v2_ingestion, v2_knowledge, v2_knowledge_base, v2_review, v2_tasks)
 
 
 app.include_router(v2_assets.router)
 app.include_router(v2_tasks.router)
+app.include_router(settings.router)
 app.include_router(search_agent.router)
+app.include_router(job_stream.router)
+app.include_router(media_proxy.router)
 app.include_router(v2_dashboard.router)
 app.include_router(v2_ingestion.router)
 app.include_router(v2_knowledge.router)
+app.include_router(v2_knowledge_base.router)
+app.include_router(v2_review.router)
+app.include_router(v2_highlights.router)
+app.include_router(v2_import.router)
 
 
 @app.get("/health")
 async def health_check():
-    from backend.config.ai_config import get_openai_config
+    from backend.config.ai_config import get_openai_config, get_openai_config_source
 
+    config = get_openai_config()
     return {
         "status": "ok",
-        "openai_configured": get_openai_config().is_configured,
+        "openai_configured": config.is_configured,
+        "openai_model": config.model or None,
+        "openai_base_url": config.base_url or None,
+        "openai_source": get_openai_config_source(),
     }
 
 
@@ -71,10 +83,14 @@ async def serve_spa(path: str = ""):
     spa_dir = PROJECT_ROOT / "static-build"
     requested_file = (spa_dir / path).resolve()
     if path and requested_file.is_relative_to(spa_dir.resolve()) and requested_file.is_file():
-        return FileResponse(str(requested_file))
+        # Vite fingerprints everything under assets/, so those can be cached for good.
+        immutable = path.startswith("assets/")
+        return FileResponse(str(requested_file), headers={
+            "Cache-Control": "public, max-age=31536000, immutable" if immutable else "no-cache"})
     spa_index = spa_dir / "index.html"
     if spa_index.exists():
-        return FileResponse(str(spa_index))
+        # Always revalidate the page shell so an update is picked up on the next load.
+        return FileResponse(str(spa_index), headers={"Cache-Control": "no-cache"})
     raise HTTPException(status_code=503, detail="Frontend build is unavailable")
 
 

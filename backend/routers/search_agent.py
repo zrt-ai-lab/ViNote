@@ -1,28 +1,30 @@
 import json
 import logging
-import uuid
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from backend.services.video_search_agent import VideoSearchAgent
+from backend.agent_runtime.harness import AgentCleanupError
+from backend.services import search_session_repository as sessions
+from backend.services.import_video import import_result
 from backend.services.search_providers.manager import SearchProviderManager
 from backend.services.search_session_repository import validate_session_id
-from backend.services import search_session_repository as sessions
-from backend.repositories import assets, jobs
-from backend.agent_runtime.harness import AgentCleanupError
+from backend.services.video_search_agent import VideoSearchAgent
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/api/v2/search")
+_agent: VideoSearchAgent | None = None
+
+
 def internal_error(message: str) -> HTTPException:
     return HTTPException(status_code=500, detail=message)
-_agent: VideoSearchAgent | None = None
+
 
 def get_agent() -> VideoSearchAgent:
     global _agent
     if _agent is None:
         _agent = VideoSearchAgent(SearchProviderManager())
     return _agent
-
-logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api/v2/search")
 
 
 async def _body(request: Request) -> dict:
@@ -40,6 +42,35 @@ def _session_id(value):
         return validate_session_id(value)
     except ValueError:
         raise HTTPException(status_code=400, detail="会话标识格式不正确") from None
+
+
+@router.get("/sessions")
+async def search_agent_sessions(limit: int = 8):
+    try:
+        return await sessions.list_recent(limit)
+    except Exception as exc:
+        logger.warning("Agent session list failed (%s)", type(exc).__name__)
+        raise internal_error("读取会话列表失败")
+
+
+@router.post("/sessions/delete")
+async def delete_search_sessions(request: Request):
+    """Body: {"session_ids": [...]} deletes those sessions; {"all": true} clears every session."""
+    data = await _body(request)
+    if data.get('all') is True:
+        ids = None
+    else:
+        ids = data.get('session_ids')
+        if not isinstance(ids, list) or not 1 <= len(ids) <= 500 or not all(isinstance(item, str) for item in ids):
+            raise HTTPException(status_code=400, detail="请选择要删除的会话")
+        ids = [_session_id(item) for item in dict.fromkeys(ids)]
+    deleted = await get_agent().delete_conversations(ids)
+    return {"deleted": deleted}
+
+
+@router.delete("/sessions/{session_id}", status_code=204)
+async def delete_search_session(session_id: str):
+    await get_agent().delete_conversations([_session_id(session_id)])
 
 
 @router.post("/sessions/{session_id}/messages")
@@ -78,7 +109,7 @@ async def search_agent_chat(session_id: str, request: Request):
 @router.post("/sessions/{session_id}/clear")
 async def search_agent_clear_session(session_id: str, request: Request):
     try:
-        data = await _body(request)
+        await _body(request)
         session_id = _session_id(session_id)
         await get_agent().clear_conversation(session_id)
         logger.info(f"已清空会话: {session_id}")
@@ -110,10 +141,13 @@ async def import_search_result(session_id: str, request: Request):
     index = data.get("video_index")
     if type(index) is not int or index < 0:
         raise HTTPException(status_code=400, detail="video_index 不正确")
-    record = await sessions.get(session_id)
+    record = await sessions.get(_session_id(session_id))
     if record is None or index >= len(record["videos"]):
         raise HTTPException(status_code=404, detail="搜索结果不存在")
-    video = record["videos"][index]
-    asset = await assets.create(video.get("title") or "搜索结果", "url", source_uri=video["url"], platform=video.get("platform"))
-    job = await jobs.create(asset["id"], "transcribe")
-    return {"asset_id": asset["id"], "job_id": job["id"], "title": asset["title"], "url": asset["source_uri"]}
+    video = record['videos'][index]
+    if 'expected_url' in data and data['expected_url'] != video.get('url'):
+        raise HTTPException(409, '当前结果已更新，请在最新回复中选择视频')
+    try:
+        return await import_result(video)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
