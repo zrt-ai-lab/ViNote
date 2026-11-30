@@ -1,3 +1,4 @@
+import os
 import json
 import importlib
 import unittest
@@ -74,7 +75,8 @@ class SettingsApiTests(unittest.TestCase):
             saved = self.client.put('/api/v2/settings/cookies/bilibili', json={'content': 'Cookie: SESSDATA=xxxxxxxx; bili_jct=your_bili_jct'})
             self.assertEqual(saved.json(), {'bilibili': True, 'douyin': False})
             self.assertNotIn('xxxxxxxx', saved.text)
-            self.assertEqual(bili.stat().st_mode & 0o777, 0o600)
+            if os.name != 'nt':  # Windows has no POSIX permission bits
+                self.assertEqual(bili.stat().st_mode & 0o777, 0o600)
             self.assertEqual(LocalSearchProvider._load_bilibili_cookies(), {'SESSDATA': 'xxxxxxxx', 'bili_jct': 'your_bili_jct'})
             exported = '# Netscape HTTP Cookie File\n.bilibili.com\tTRUE\t/\tFALSE\t0\tSESSDATA\tfrom-file\n.example.com\tTRUE\t/\tFALSE\t0\tother\tx\n'
             self.client.put('/api/v2/settings/cookies/bilibili', json={'content': exported})
