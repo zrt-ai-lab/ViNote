@@ -17,7 +17,7 @@ from backend.services import asset_cards, v2_ingestion
 
 class V2KnowledgeTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = TemporaryDirectory()
+        self.tmp = TemporaryDirectory(ignore_cleanup_errors=True)
         root = Path(self.tmp.name)
         offline = SimpleNamespace(is_configured=False)
         self.patches = [patch.object(connection, "DB_PATH", root / "vinote.db"), patch.object(schema, "DB_PATH", root / "vinote.db"), patch.object(v2_ingestion, "UPLOAD_DIR", root),

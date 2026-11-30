@@ -24,7 +24,7 @@ async def _seed():
 
 class KnowledgeBaseTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.directory = TemporaryDirectory()
+        self.directory = TemporaryDirectory(ignore_cleanup_errors=True)
         root = Path(self.directory.name)
         self.patches = [
             patch.object(connection, 'DATABASE_URL', ''),

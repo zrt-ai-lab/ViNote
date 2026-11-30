@@ -18,7 +18,7 @@ ai_module = importlib.import_module('backend.config.ai_config')
 
 class SettingsApiTests(unittest.TestCase):
     def setUp(self):
-        self.temp = TemporaryDirectory()
+        self.temp = TemporaryDirectory(ignore_cleanup_errors=True)
         self.root = Path(self.temp.name)
         self.app = FastAPI()
         self.app.include_router(router)

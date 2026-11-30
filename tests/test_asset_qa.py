@@ -99,7 +99,7 @@ class AssetQATests(unittest.TestCase):
     def setUp(self):
         self.resources = ExitStack()
         self.addCleanup(self.resources.close)
-        root = Path(self.resources.enter_context(TemporaryDirectory()))
+        root = Path(self.resources.enter_context(TemporaryDirectory(ignore_cleanup_errors=True)))
         self.resources.enter_context(patch.object(connection, 'DB_PATH', root / 'qa.db'))
         self.resources.enter_context(patch.object(schema, 'DB_PATH', root / 'qa.db'))
         asyncio_run(schema.init_db())

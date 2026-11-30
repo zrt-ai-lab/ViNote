@@ -21,7 +21,7 @@ class AssetMediaTests(TestCase):
     def setUp(self):
         stack = ExitStack()
         self.addCleanup(stack.close)
-        self.root = Path(stack.enter_context(TemporaryDirectory()))
+        self.root = Path(stack.enter_context(TemporaryDirectory(ignore_cleanup_errors=True)))
         self.uploads = self.root / 'uploads'
         stack.enter_context(patch.object(connection, 'DB_PATH', self.root / 'media.db'))
         stack.enter_context(patch.object(v2_ingestion, 'UPLOAD_DIR', self.uploads))

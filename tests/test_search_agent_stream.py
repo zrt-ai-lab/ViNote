@@ -12,7 +12,7 @@ from backend.services import video_search_agent as agent_module
 
 class SearchStreamContracts(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.directory = TemporaryDirectory()
+        self.directory = TemporaryDirectory(ignore_cleanup_errors=True)
         root = Path(self.directory.name)
         self.patches = [
             patch.object(connection, 'DB_PATH', root / 'stream.db'),

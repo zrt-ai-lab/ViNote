@@ -22,7 +22,7 @@ class StreamContract(TestCase):
             await jobs.set_stage(job['id'],'transcribing',expected_attempt=1,message='第一段',progress=27,preview={'start_ms':0,'end_ms':1000,'text':'实际片段'})
             await jobs.transition(job['id'],S.RUNNING,S.FAILED,error='音轨不可用')
             return job['id'],asset['id']
-        with TemporaryDirectory() as root, patch.object(connection,'DB_PATH',Path(root)/'stream.db'):
+        with TemporaryDirectory(ignore_cleanup_errors=True) as root, patch.object(connection,'DB_PATH',Path(root)/'stream.db'):
             job, asset = asyncio.run(seed()); app=FastAPI(); app.include_router(router)
             url=f'/api/v2/jobs/{job}/events/stream'
             with TestClient(app) as client:

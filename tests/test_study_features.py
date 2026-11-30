@@ -17,7 +17,7 @@ from backend.services.video_link import video_key
 
 class StudyFeatureTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = TemporaryDirectory()
+        self.tmp = TemporaryDirectory(ignore_cleanup_errors=True)
         root = Path(self.tmp.name)
         self.patches = [patch.object(connection, 'DB_PATH', root / 'vinote.db'), patch.object(schema, 'DB_PATH', root / 'vinote.db')]
         for item in self.patches:

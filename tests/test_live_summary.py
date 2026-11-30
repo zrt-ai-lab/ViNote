@@ -57,7 +57,7 @@ class FakeClient:
 
 class LiveSummaryTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = TemporaryDirectory()
+        self.tmp = TemporaryDirectory(ignore_cleanup_errors=True)
         db = Path(self.tmp.name) / 'vinote.db'
         config = SimpleNamespace(is_configured=True, api_key='k', base_url='http://127.0.0.1:9/v1', model='m')
         self.patches = [patch.object(connection, 'DB_PATH', db), patch.object(schema, 'DB_PATH', db),

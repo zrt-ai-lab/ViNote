@@ -10,7 +10,7 @@ from backend.repositories import assets, content, jobs
 
 class V2DomainTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.directory = TemporaryDirectory()
+        self.directory = TemporaryDirectory(ignore_cleanup_errors=True)
         self.root = Path(self.directory.name)
         self.db_patch = patch.object(connection, 'DB_PATH', self.root / 'vinote.db')
         self.schema_db_patch = patch.object(schema, 'DB_PATH', self.root / 'vinote.db')

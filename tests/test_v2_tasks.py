@@ -18,7 +18,7 @@ class TaskListTests(unittest.TestCase):
     def setUp(self):
         resources = ExitStack()
         self.addCleanup(resources.close)
-        root = Path(resources.enter_context(TemporaryDirectory()))
+        root = Path(resources.enter_context(TemporaryDirectory(ignore_cleanup_errors=True)))
         resources.enter_context(patch.object(connection, 'DB_PATH', root / 'tasks.db'))
         resources.enter_context(patch.object(schema, 'DB_PATH', root / 'tasks.db'))
         asyncio.run(schema.init_db())
