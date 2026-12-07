@@ -9,7 +9,7 @@
 粘一个 B 站 / YouTube / 抖音链接，ViNote 帮你转成带时间轴的原文，<br/>
 自动生成 AI 总结、知识卡片和思维导图；所有视频合在一起，就是一个能提问、能回放出处的私人知识库。
 
-[![Version](https://img.shields.io/badge/version-2.0.0-7467e6)](VERSION)
+[![Version](https://img.shields.io/badge/version-2.0.1-7467e6)](VERSION)
 [![License: MIT](https://img.shields.io/badge/License-MIT-171a21.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.10+-3c8dd8)](pyproject.toml)
 [![Docker](https://img.shields.io/badge/Docker-一键部署-1f9e8a)](#-三分钟跑起来)
@@ -106,6 +106,8 @@ macOS 可以执行 `brew install --cask google-chrome`；Debian/Ubuntu 可以执
 所有视频集中在「视频知识库」，可按总结、对话、卡片、导图筛选，删除的内容在回收站保留 30 天。每条视频还可以单独做视频对话、划线摘录，并导出 Markdown 笔记、SRT / VTT 字幕、JSON、导图大纲和卡片 CSV。界面支持浅色、深色和跟随系统。
 
 ## 🆕 2.0 有什么新变化
+
+2.0.1 补丁版本完善了抖音分享文案导入的兼容性，并修复了发布检查把示例口令误判为邮箱的问题。
 
 2.0 是一次完整重构。1.x 的核心是「单条视频转笔记」，2.0 的核心是「所有视频沉淀成一个知识库」。
 

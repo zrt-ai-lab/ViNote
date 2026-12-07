@@ -119,12 +119,12 @@ class StudyFeatureTests(unittest.TestCase):
         self.assertIsNone(video_key('https://example.com/video'))
 
     def test_douyin_share_text_extracts_the_video_url(self):
-        text = '复制打开抖音，看看【喜欢编程的杨同学的作品】 https://v.douyin.com/UMMk9hHNOhQ/ 07/01 vFh:/ f@O.kp'
-        self.assertEqual(normalize_source_url(text), 'https://v.douyin.com/UMMk9hHNOhQ/')
+        text = '8.43 复制打开抖音，看看【示例作品】这是标题 https://v.douyin.com/EXAMPLE123/ 07/01 vFh:/ 复制此链接'
+        self.assertEqual(normalize_source_url(text), 'https://v.douyin.com/EXAMPLE123/')
 
     def test_douyin_share_text_keeps_live_room_for_live_diagnosis(self):
-        text = '复制打开抖音，直接观看直播！ https://v.douyin.com/Nf5everWClU/ 5@9.com'
-        self.assertEqual(normalize_source_url(text), 'https://v.douyin.com/Nf5everWClU/')
+        text = '复制打开抖音，直接观看直播！https://v.douyin.com/EXAMPLIVE/。'
+        self.assertEqual(normalize_source_url(text), 'https://v.douyin.com/EXAMPLIVE/')
 
 
 if __name__ == '__main__':
