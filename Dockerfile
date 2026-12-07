@@ -19,6 +19,7 @@ FROM python:3.11-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     curl \
+    chromium \
     && rm -rf /var/lib/apt/lists/*
 
 # 安装 uv (高性能 Python 包管理器)

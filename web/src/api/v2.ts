@@ -5,6 +5,8 @@ export interface Asset {
   source_uri: string | null;
   platform: string | null;
   platform_video_id: string | null;
+  /** A file kept on this machine; Douyin downloads use it while source_uri keeps the link. */
+  media_path?: string | null;
   content_hash: string | null;
   duration_ms: number | null;
   created_at: string;

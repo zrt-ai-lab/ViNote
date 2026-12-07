@@ -73,6 +73,17 @@ if errorlevel 1 (
     echo [X] Node.js !NODE_VERSION! 不满足要求，需要 20.19+ 或 22.12+
     exit /b 1
 )
+where chrome >nul 2>&1
+if not errorlevel 1 goto :douyin_browser_ready
+where chromium >nul 2>&1
+if not errorlevel 1 goto :douyin_browser_ready
+if exist "%ProgramFiles%\Google\Chrome\Application\chrome.exe" goto :douyin_browser_ready
+if exist "%LocalAppData%\Google\Chrome\Application\chrome.exe" goto :douyin_browser_ready
+echo [!] 未检测到 Chrome/Chromium：抖音视频解析和无水印下载暂不可用
+echo [!] B 站、YouTube、本地文件和已有资产功能不受影响
+echo [!] 安装 Chrome: winget install --id Google.Chrome
+echo [!] 也可以设置 DOUYIN_BROWSER=完整浏览器路径
+:douyin_browser_ready
 for /f "delims=" %%v in ('python -c "import sys; print(str(sys.version_info.major)+'.'+str(sys.version_info.minor))"') do set "PYVER=%%v"
 for /f "delims=" %%v in ('node -p "process.versions.node"') do set "NODEVER=%%v"
 echo [√] Python %PYVER% ^| Node %NODEVER% ^| ffmpeg 已就绪

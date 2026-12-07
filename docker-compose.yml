@@ -33,6 +33,8 @@ services:
       # 启用 postgres profile 时自动连到下面的数据库；否则留空使用 SQLite
       DATABASE_URL: ${DATABASE_URL:-}
       PYTHONUNBUFFERED: "1"
+      # ViNote starts Chromium headlessly for Douyin's signed video requests.
+      DOUYIN_BROWSER: /usr/bin/chromium
     volumes:
       # 数据库、上传文件、转录与产物、页面里保存的模型配置和 Cookie 都在这里
       - vinote-data:/app/temp

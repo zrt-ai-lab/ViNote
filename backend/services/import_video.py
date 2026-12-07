@@ -3,7 +3,7 @@ import logging
 
 from backend.repositories import assets, jobs
 from backend.services.v2_ingestion import schedule_job
-from backend.services.video_link import part_url, platform_of, supported, video_key
+from backend.services.video_link import normalize_source_url, part_url, platform_of, supported, video_key
 
 logger = logging.getLogger(__name__)
 
@@ -19,9 +19,10 @@ def supported_url(url: str | None) -> bool:
 
 
 def _require(url: str | None) -> str:
+    url = normalize_source_url(url)
     if not supported(url):
         raise ImportError_('目前支持 B 站、YouTube 和抖音的视频链接，请换一个链接')
-    return url.strip()
+    return url
 
 
 async def start_url_job(asset: dict) -> dict:
@@ -175,6 +176,19 @@ def _bilibili_parts(url: str, limit: int = MAX_SERIES_ITEMS) -> dict | None:
 
 def _probe(url: str, limit: int = MAX_SERIES_ITEMS) -> dict:
     """Ask the platform what is behind a link: one video, several parts, or a collection."""
+    if platform_of(url) == 'douyin':
+        # yt-dlp's Douyin extractor now needs signed cookies; the browser path does not.
+        from backend.services import douyin_web
+
+        try:
+            info = douyin_web.detail(url)
+        except douyin_web.DouyinError as exc:
+            # Missing browser, live room or blocked page: the message is the guidance.
+            raise ImportError_(str(exc)) from None
+        return {'kind': 'single', 'title': info['title'], 'items': [{
+            'index': 1, 'title': info['title'], 'url': url,
+            'duration_ms': info.get('duration_ms'),
+        }]}
     import yt_dlp
 
     with yt_dlp.YoutubeDL(_probe_options(url)) as ydl:

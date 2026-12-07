@@ -36,7 +36,8 @@ async def find_by_source(source_uri: str | None) -> dict | None:
 
 
 async def remember_source(asset_id: str, *, source_uri: str | None = None, title: str | None = None,
-                          platform: str | None = None, platform_video_id: str | None = None) -> None:
+                          platform: str | None = None, platform_video_id: str | None = None,
+                          duration_ms: int | None = None) -> None:
     """Short links only reveal their real video after the platform answers; record it."""
     sets, params = [], []
     if source_uri:
@@ -48,10 +49,19 @@ async def remember_source(asset_id: str, *, source_uri: str | None = None, title
         sets.append("platform = ?"); params.append(platform)
     if platform_video_id:
         sets.append("platform_video_id = ?"); params.append(platform_video_id)
+    if duration_ms:
+        sets.append("duration_ms = ?"); params.append(int(duration_ms))
     if not sets:
         return
     params.append(asset_id)
     await write_one("UPDATE media_assets SET " + ", ".join(sets) + " WHERE id = ? RETURNING id", tuple(params))
+
+
+async def remember_media(asset_id: str, path: str) -> None:
+    """Keep a downloaded file as this asset's local media, so the player can stream it."""
+    await write_one(
+        "UPDATE media_assets SET media_path = ? WHERE id = ? RETURNING id",
+        (path, asset_id))
 
 
 async def get(asset_id: str, *, include_deleted: bool = False) -> dict | None:
@@ -118,7 +128,7 @@ async def purge(asset_ids: list[str] | None) -> list[dict]:
         params = tuple(asset_ids)
     async with get_db() as db:
         rows = [dict(row) for row in await (await db.execute(
-            "SELECT id, source_type, source_uri FROM media_assets WHERE " + where, params)).fetchall()]
+            "SELECT id, source_type, source_uri, media_path FROM media_assets WHERE " + where, params)).fetchall()]
         if not rows:
             return []
         ids = [row["id"] for row in rows]

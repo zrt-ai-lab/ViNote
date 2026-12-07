@@ -26,10 +26,12 @@ MANAGED_MEDIA_TYPES = {
 
 def _managed_media_path(asset: dict) -> tuple[Path, str] | None:
     """Return a regular, in-root uploaded media file without exposing its path."""
-    if asset.get("source_type") != "upload" or not asset.get("source_uri"):
+    pointer = asset.get("media_path") or (
+        asset.get("source_uri") if asset.get("source_type") == "upload" else None)
+    if not pointer:
         return None
     root = v2_ingestion.UPLOAD_DIR.resolve()
-    candidate = Path(asset["source_uri"])
+    candidate = Path(pointer)
     suffix = candidate.suffix.lower()
     if not candidate.is_absolute() or suffix not in MANAGED_MEDIA_EXTENSIONS:
         return None

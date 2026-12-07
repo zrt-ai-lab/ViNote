@@ -58,6 +58,8 @@ def _inside_temp(path: Path) -> bool:
 def _remove_files(asset: dict) -> None:
     """Delete files that belonged only to this asset; never touch anything outside temp/."""
     targets = [Path(item) for item in asset.get("artifact_paths", []) if item]
+    if asset.get("media_path"):
+        targets.append(Path(asset["media_path"]))
     if asset.get("source_type") == "upload" and asset.get("source_uri") and not asset.get("media_shared"):
         targets.append(Path(asset["source_uri"]))
     for target in targets:

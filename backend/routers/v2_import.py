@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from backend.services import import_video
+from backend.services.video_link import normalize_source_url
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v2/import", tags=["v2 import"])
@@ -21,6 +22,7 @@ class SeriesImport(BaseModel):
 
 @router.get("/preview")
 async def preview(url: str):
+    url = normalize_source_url(url) or url.strip()
     if not import_video.supported_url(url):
         raise HTTPException(status_code=422, detail="目前支持 B 站、YouTube 和抖音的视频链接")
     try:

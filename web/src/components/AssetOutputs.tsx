@@ -1,6 +1,6 @@
 import clsx from 'clsx';
 import {
-  Braces, Captions, Check, CheckCircle2, CircleAlert, Copy, Download, FileText, Layers3, Loader2, Network,
+  Braces, Captions, Check, CheckCircle2, CircleAlert, Clapperboard, Copy, Download, FileText, Layers3, Loader2, Network,
   NotebookPen, RefreshCw, ScrollText, Sparkles, Square, Table2, Timer,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -506,6 +506,19 @@ export function AssetExport({ asset }: AssetExportProps) {
     setDone((previous) => new Set(previous).add(option.format));
     toast('已下载 ' + option.label, 'success');
   };
+  // Downloaded Douyin videos stay on disk, so offer the original file itself.
+  const saveVideo = () => {
+    // `document` here is the mindmap, so reach for the real DOM through window.
+    const link = window.document.createElement('a');
+    const suffix = ((asset.media_path || '').match(/\.([a-z0-9]+)$/i)?.[1] || 'mp4').toLowerCase();
+    link.href = '/api/v2/assets/' + encodeURIComponent(asset.id) + '/media';
+    link.download = safeFilePart(asset.title, 'vinote').slice(0, 60) + '.' + suffix;
+    link.rel = 'noopener';
+    window.document.body.appendChild(link);
+    link.click();
+    link.remove();
+    toast('已保存本地视频', 'success');
+  };
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(preview);
@@ -522,6 +535,16 @@ export function AssetExport({ asset }: AssetExportProps) {
       <div className="rounded-[22px] bg-card p-5 shadow-card ring-1 ring-line sm:p-6">
         <h2 id="asset-export-heading" className="title-font flex items-center gap-2 text-[20px] font-semibold text-ink"><Download size={19} className="text-export" />导出</h2>
         <p className="mt-1 text-[12.5px] text-ink-3">选一种格式预览，再一键下载。导出内容不包含本机文件路径。</p>
+        {asset.media_path && (
+          <div className="mt-4 flex items-center gap-3 rounded-[16px] bg-paper/60 p-3.5">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] bg-card text-ink-3 ring-1 ring-line-2"><Clapperboard size={16} strokeWidth={2.1} /></span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[13.5px] font-semibold text-ink">无水印原视频</span>
+              <span className="mt-0.5 block text-[11.5px] leading-5 text-ink-3">已保存在本机，可直接播放或另存一份</span>
+            </span>
+            <button type="button" onClick={saveVideo} className="btn btn-hue btn-sm hue-export shrink-0"><Download size={13} />保存视频</button>
+          </div>
+        )}
         <div className="mt-5 grid gap-2.5 sm:grid-cols-2">
           {EXPORTS.map((option) => {
             const Icon = option.icon;

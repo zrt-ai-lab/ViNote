@@ -1,6 +1,6 @@
 import type { Asset } from '../api/v2';
 
-type PlayableAsset = Pick<Asset, 'id' | 'source_type' | 'source_uri'>;
+type PlayableAsset = Pick<Asset, 'id' | 'source_type' | 'source_uri'> & { media_path?: string | null };
 
 const MEDIA_EXTENSIONS = new Set(['mp3', 'wav', 'm4a', 'mp4', 'mov', 'mkv', 'webm']);
 const VIDEO_EXTENSIONS = new Set(['mp4', 'mov', 'mkv', 'webm']);
@@ -87,8 +87,9 @@ export function originalAt(source: string | null, milliseconds: number): string 
 }
 
 export function managedMediaSource(asset: PlayableAsset): { src: string; kind: 'audio' | 'video' } | null {
-  if (asset.source_type !== 'upload' || !MEDIA_EXTENSIONS.has(pathExtension(asset.source_uri))) return null;
-  const extension = pathExtension(asset.source_uri);
+  const local = asset.media_path || (asset.source_type === 'upload' ? asset.source_uri : null);
+  if (!local || !MEDIA_EXTENSIONS.has(pathExtension(local))) return null;
+  const extension = pathExtension(local);
   return {
     src: '/api/v2/assets/' + encodeURIComponent(asset.id) + '/media',
     kind: VIDEO_EXTENSIONS.has(extension) ? 'video' : 'audio',

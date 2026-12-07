@@ -237,6 +237,8 @@ async def _init_postgres(db) -> None:
 _ADDED_COLUMNS = (
     ("flashcards", "review_streak", "INTEGER NOT NULL DEFAULT 0"),
     ("media_assets", "source_key", "TEXT"),
+    # A downloaded Douyin video stays on disk while the platform link is kept for dedupe.
+    ("media_assets", "media_path", "TEXT"),
     ("flashcards", "kind", "TEXT"),
     ("flashcards", "detail_json", "TEXT"),
 )

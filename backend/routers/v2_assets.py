@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend.repositories import assets
 from backend.services import v2_assets
 from backend.services.import_video import start_url_job, supported_url
+from backend.services.video_link import normalize_source_url
 
 router = APIRouter(prefix="/api/v2", tags=["v2 assets"])
 SQLITE_INT_MAX = 2**63 - 1
@@ -31,6 +32,10 @@ async def list_assets(include_deleted: bool = False):
 
 @router.post("/assets", status_code=201)
 async def create_asset(payload: AssetCreate, response: Response):
+    if payload.source_type == 'url':
+        normalized = normalize_source_url(payload.source_uri)
+        if normalized:
+            payload.source_uri = normalized
     if payload.source_type != 'url' and payload.source_uri:
         raise HTTPException(422, '本地媒体请通过文件上传导入')
     if payload.source_type == 'url':

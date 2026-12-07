@@ -106,7 +106,10 @@ def _platform_of(meta: dict) -> str | None:
     return None
 
 
-def _remote(source, root, report, rename):
+def _remote(source, root, report, rename, existing_media=None):
+    from backend.services.video_link import platform_of
+    if platform_of(source) == 'douyin':
+        return _douyin_remote(source, root, report, rename, existing_media)
     import yt_dlp
     last = [0.0]
     def downloading(data):
@@ -166,6 +169,29 @@ def _remote(source, root, report, rename):
         media = Path(ydl.prepare_filename(meta))
         if not media.is_file(): raise RuntimeError('未收到音轨文件')
         return str(media), [], identity
+
+
+def _douyin_remote(source, root, report, rename, existing_media=None):
+    """Douyin signs its own API calls; read them through a real browser instead of yt-dlp."""
+    from backend.services import douyin_web
+
+    # A retry keeps the file the first attempt already saved: re-reading the page and
+    # downloading again would spend a browser launch and leave the old mp4 orphaned.
+    if existing_media and Path(existing_media).is_file() and Path(existing_media).stat().st_size > 1024:
+        report('downloading', '本地已有无水印视频，跳过下载')
+        return existing_media, [], {'media': existing_media}
+
+    report('downloading', '正在通过浏览器读取作品信息')
+    info = douyin_web.detail(source)
+    rename(info['title'])
+    report('downloading', '正在下载无水印视频')
+    # The file belongs to the asset: the player streams it and the user keeps it,
+    # so it lives in the managed uploads root instead of the job's temporary folder.
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    media = douyin_web.download(info['play_urls'], UPLOAD_DIR / (uuid.uuid4().hex + '.mp4'), report)
+    identity = {'title': info['title'], 'platform': 'douyin', 'video_id': info['id'],
+                'duration_ms': info.get('duration_ms'), 'media': str(media)}
+    return str(media), [], identity
 
 
 def _recognize(path, report, on_segment=None):
@@ -252,10 +278,17 @@ async def process_media_job(job_id: str, asset_id: str, source: str, *, is_url: 
                 if not supported_url(source): raise ValueError('不支持此链接')
                 def rename(title): asyncio.run_coroutine_threadsafe(assets.rename(asset_id,title),loop).result(timeout=15)
                 await stage('checking_subtitles','正在读取视频信息并检查平台字幕')
-                path, rows, identity = await asyncio.to_thread(_remote,source,root,report,rename)
+                current = await assets.get(asset_id)
+                path, rows, identity = await asyncio.to_thread(
+                    _remote, source, root, report, rename, (current or {}).get('media_path'))
                 if identity:
                     await assets.remember_source(asset_id, platform_video_id=identity.get('video_id'),
-                                                 platform=identity.get('platform'))
+                                                 platform=identity.get('platform'),
+                                                 duration_ms=identity.get('duration_ms'))
+                    if identity.get('media'):
+                        # The downloaded file is the asset's own copy; the platform link
+                        # stays as metadata for dedupe and "open the original post".
+                        await assets.remember_media(asset_id, identity['media'])
             else:
                 path = Path(source).resolve()
                 if path.parent != UPLOAD_DIR.resolve() or not path.is_file(): raise ValueError('上传文件已不可用，请重新上传')
@@ -289,8 +322,12 @@ async def process_media_job(job_id: str, asset_id: str, source: str, *, is_url: 
         except Exception:
             logger.warning('知识库索引未能启动: asset_id=%s', asset_id)
     except Exception as exc:
+        from backend.services.douyin_web import DouyinError
+
         reason = str(exc) if isinstance(exc,ValueError) and str(exc) in ('上传文件已不可用，请重新上传','没有识别到有效字幕或语音','不支持此链接') else f'{phase}失败：请检查来源是否可访问，以及本地模型或存储是否可用。'
-        if is_url and 'cookie' in str(exc).lower():
+        if isinstance(exc, DouyinError):
+            reason = str(exc)  # Douyin messages already say what to do next.
+        elif is_url and 'cookie' in str(exc).lower():
             from backend.services.import_video import cookie_hint
             reason = cookie_hint(source)
         logger.warning('转录中断: %s (%s)',phase,type(exc).__name__)

@@ -42,7 +42,7 @@ cd ViNote
 docker compose up -d --build
 ```
 
-**方式二：本地一键脚本**（需要 Python 3.10+、[uv](https://docs.astral.sh/uv/)、FFmpeg、Node.js 20.19+ 或 22.12+）
+**方式二：本地一键脚本**（需要 Python 3.10+、[uv](https://docs.astral.sh/uv/)、FFmpeg、Node.js 20.19+ 或 22.12+；要使用抖音导入，还需要 Chrome 或 Chromium）
 
 ```bash
 ./start.sh      # macOS / Linux
@@ -56,6 +56,14 @@ start.bat       # Windows
 
 确认服务健康：`curl -f http://localhost:8999/health`。不需要 `.env`，所有配置都有默认值；第二次运行脚本会跳过没变化的步骤。
 
+启动脚本会自动检测 Chrome/Chromium。缺少浏览器时仍会启动 ViNote，但抖音视频解析和无水印下载会暂不可用，脚本会打印安装命令。也可以手动指定浏览器：
+
+```bash
+DOUYIN_BROWSER=/path/to/chrome ./start.sh
+```
+
+macOS 可以执行 `brew install --cask google-chrome`；Debian/Ubuntu 可以执行 `sudo apt-get update && sudo apt-get install -y chromium`。Windows 可以执行 `winget install --id Google.Chrome`。Docker 镜像会自动安装 Chromium。
+
 > 后台转录和任务状态在进程内调度，请保持单进程运行（`--workers 1`，脚本和 Docker 默认如此）。
 
 ## ✨ 功能一览
@@ -68,7 +76,7 @@ start.bat       # Windows
 | --- | --- |
 | B 站 | 单视频、分 P 整套课程；会员或登录可见视频在「设置」填 Cookie |
 | YouTube | 普通视频、Shorts、直播回放 |
-| 抖音 | 分享链接，需要在「设置」填抖音 Cookie |
+| 抖音 | 视频分享链接或整段分享文案；通过本机浏览器读取签名，不需要 Cookie；直播间链接暂不支持 |
 | 本地文件 | `mp4 / mov / mkv / webm / mp3 / wav / m4a`，以及现成的 `srt / vtt` 字幕 |
 
 ### AI 总结：边转录边记笔记
@@ -85,7 +93,7 @@ start.bat       # Windows
 
 ### 发现视频：说一句话，帮你挑片
 
-对话式 Agent 同时搜 B 站和 YouTube，按难度、时长、口碑给出学习顺序和推荐理由。多轮追问的结果会累积保留，看中哪条一键导入，转录在后台完成。每次对话独立保存，标题按内容自动生成。
+对话式 Agent 搜索 B 站和 YouTube，按难度、时长、口碑给出学习顺序和推荐理由。当前对话 Agent 关键词搜索不包含抖音；抖音支持通过视频 URL 或整段分享文案导入。多轮追问的结果会累积保留，看中哪条一键导入，转录在后台完成。每次对话独立保存，标题按内容自动生成。
 
 ### 知识问答：把所有视频当一个知识库
 
@@ -179,7 +187,7 @@ cd web && npm test && npm run lint && npm run build        # 前端检查
 
 **转录太慢？** 有平台字幕时不会跑语音识别。需要识别时换更小的 `ASR_MODEL`（如 `base`），或设置 `ASR_DEVICE=cuda:0` / `mps`。
 
-**B 站或抖音导入失败？** 部分视频需要登录。在浏览器登录后导出 cookies.txt（B 站也可以直接粘 `SESSDATA` 开头的 Cookie 值），填到「设置」→「平台 Cookie」，保存后立即生效。每个平台的 Cookie 只会发给对应平台。
+**B 站导入失败？** 部分视频需要登录。在浏览器登录后导出 cookies.txt，填到「设置」→「平台 Cookie」。抖音视频使用本机浏览器签名读取，不需要 Cookie；抖音直播间链接请复制直播回放或视频作品链接。
 
 **知识问答没用上向量？** 「知识问答」顶部会显示当前是关键词检索还是混合检索。确认网关提供 embedding 模型，然后点刷新按钮重建索引。
 

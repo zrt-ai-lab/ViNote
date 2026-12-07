@@ -26,8 +26,8 @@ const URL_PATTERN = /^(https?:\/\/|\/\/)/i;
 
 function looksLikeUrl(value: string): boolean {
   const text = value.trim();
-  if (!text || /\s/.test(text)) return false;
-  return URL_PATTERN.test(text);
+  if (!text) return false;
+  return URL_PATTERN.test(text) || /https?:\/\/[^\s]*douyin\.com/i.test(text);
 }
 
 const FLOW_Y = [42, 96, 150, 204, 258];
@@ -232,7 +232,12 @@ export default function Home() {
     setBusy('url');
     try {
       // A multi-part course opens a picker; a single video goes straight in.
-      const preview = await previewLink(value).catch(() => null);
+      const preview = await previewLink(value).catch((error) => {
+        // A Douyin share sentence must surface live-room and parse errors to the user;
+        // silently falling back to createAsset would only create a doomed background job.
+        if (/douyin\.com|iesdouyin\.com/i.test(value)) throw error;
+        return null;
+      });
       if (preview?.kind === 'series' && preview.items.length > 1) {
         setSeries(preview);
         return;
@@ -309,7 +314,7 @@ export default function Home() {
             <label htmlFor="command" className="sr-only">粘贴视频链接，或用一句话描述想看的视频</label>
             <input
               id="command" ref={composer} value={draft} onChange={(event) => setDraft(event.target.value)}
-              placeholder="粘贴 B 站 / YouTube 链接，或直接说：找几个适合入门的 RAG 教程"
+              placeholder="粘贴视频链接或整段抖音分享文案，或直接说：找几个适合入门的 RAG 教程"
               autoComplete="off"
               className="min-w-0 flex-1 bg-transparent py-3 text-[14.5px] text-ink outline-none placeholder:text-ink-4"
             />

@@ -3,7 +3,7 @@ import type { Asset } from '../api/v2';
 import { embedAt, managedMediaSource, originalSource, platformEmbed } from './AssetPlayer.model';
 
 export interface AssetPlayerProps {
-  asset: Pick<Asset, 'id' | 'source_type' | 'source_uri'>;
+  asset: Pick<Asset, 'id' | 'source_type' | 'source_uri' | 'media_path'>;
   className?: string;
   fallback?: string;
   linkClassName?: string;

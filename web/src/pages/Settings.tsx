@@ -46,7 +46,7 @@ function Field({ label, hint, children, icon: Icon }: { label: string; hint?: Re
 
 const COOKIE_META: Record<CookiePlatform, { label: string; hint: string; placeholder: string }> = {
   bilibili: { label: 'B 站', hint: '部分视频需要登录才能导入，搜索也更稳定', placeholder: '粘贴 cookies.txt 导出内容，或 bilibili.com 请求头里的 Cookie 值（以 SESSDATA 开头的那一串）' },
-  douyin: { label: '抖音', hint: '抖音必须有浏览器 Cookie 才能读取视频（不需要登录）', placeholder: '粘贴 cookies.txt 导出内容，或 douyin.com 请求头里的整串 Cookie 值' },
+  douyin: { label: '抖音', hint: '抖音视频通过本机浏览器读取签名，不需要配置 Cookie', placeholder: '抖音当前不需要 Cookie；此处仅兼容旧版本配置' },
 };
 
 function CookieCard() {

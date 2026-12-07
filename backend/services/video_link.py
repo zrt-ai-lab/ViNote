@@ -1,4 +1,5 @@
 """Canonical identity for a video link so the same video is only imported once."""
+import re
 from urllib.parse import parse_qs, urlsplit
 
 # Short links resolve to the same video as their long form, but their code is
@@ -7,6 +8,21 @@ BILIBILI_HOSTS = {'bilibili.com', 'www.bilibili.com', 'm.bilibili.com', 'b23.tv'
 YOUTUBE_HOSTS = {'youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be'}
 DOUYIN_HOSTS = {'douyin.com', 'www.douyin.com', 'v.douyin.com', 'www.iesdouyin.com', 'iesdouyin.com'}
 SERIES_HOSTS = {'space.bilibili.com'}
+
+
+def normalize_source_url(value: str | None) -> str | None:
+    """Extract a supported platform URL from a copied share sentence."""
+    text = (value or '').strip().replace('\\/', '/')
+    if not text:
+        return None
+    candidates = [text] if not any(ch.isspace() for ch in text) else []
+    candidates.extend(re.findall(
+        r'https?://[^\s<>"“”‘’]+', text, flags=re.IGNORECASE))
+    for candidate in candidates:
+        candidate = candidate.rstrip('。，！？；：,!.;:)]}')
+        if platform_of(candidate):
+            return candidate
+    return None
 
 
 def _host(url: str | None) -> str | None:
@@ -62,6 +78,16 @@ def video_key(url: str | None) -> str | None:
         code = path.strip('/').split('/')[0]
         return f'b23:{code}' if code else None
     if host == 'v.douyin.com':
+        # Prefer the real video id so a share link and its full URL dedupe together;
+        # the short code is only a fallback when the platform cannot be reached.
+        try:
+            from backend.services import douyin_web
+
+            resolved = douyin_web.video_id(url)
+        except Exception:  # noqa: BLE001 - offline must not block adding a link
+            resolved = None
+        if resolved:
+            return 'dy:' + resolved
         code = path.strip('/').split('/')[0]
         return f'dy:short:{code}' if code else None
     if host in BILIBILI_HOSTS:
@@ -84,7 +110,17 @@ def video_key(url: str | None) -> str | None:
     if host in DOUYIN_HOSTS:
         found = re_search(r'/video/(\d{6,})', path) or re_search(r'/note/(\d{6,})', path)
         identifier = found or (query.get('modal_id') or [''])[0] or (query.get('vid') or [''])[0]
-        return 'dy:' + identifier if identifier else None
+        if identifier:
+            return 'dy:' + identifier
+        # A share code only becomes an id after the platform answers; resolve it here so
+        # the short link and the full URL are recognised as one video.
+        try:
+            from backend.services import douyin_web
+
+            resolved = douyin_web.video_id(url)
+        except Exception:  # noqa: BLE001 - an offline lookup must not break adding a link
+            resolved = None
+        return 'dy:' + resolved if resolved else None
     return None
 
 

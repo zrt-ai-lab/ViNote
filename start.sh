@@ -91,11 +91,44 @@ raise SystemExit(0 if ok else 1)
 PY
 }
 
+check_douyin_browser() {
+    local browser_path=""
+    if [ -n "${DOUYIN_BROWSER:-}" ] && [ -x "$DOUYIN_BROWSER" ]; then
+        browser_path="$DOUYIN_BROWSER"
+    elif command -v chromium >/dev/null 2>&1; then
+        browser_path="$(command -v chromium)"
+    elif command -v chromium-browser >/dev/null 2>&1; then
+        browser_path="$(command -v chromium-browser)"
+    elif command -v google-chrome >/dev/null 2>&1; then
+        browser_path="$(command -v google-chrome)"
+    elif [ -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ]; then
+        browser_path="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    elif [ -x "/Applications/Chromium.app/Contents/MacOS/Chromium" ]; then
+        browser_path="/Applications/Chromium.app/Contents/MacOS/Chromium"
+    fi
+    if [ -n "$browser_path" ]; then
+        log "抖音解析浏览器已检测到: ${browser_path}"
+        return 0
+    fi
+    warn "未检测到 Chrome/Chromium：抖音视频解析和无水印下载暂不可用"
+    warn "B 站、YouTube、本地文件和已有资产功能不受影响"
+    case "$(uname -s 2>/dev/null || true)" in
+        Darwin) warn "macOS 安装方式: brew install --cask google-chrome" ;;
+        Linux)
+            warn "Debian/Ubuntu 安装方式: sudo apt-get update && sudo apt-get install -y chromium"
+            warn "Fedora 安装方式: sudo dnf install -y chromium"
+            ;;
+        *) warn "请安装 Chrome 或 Chromium，并通过 DOUYIN_BROWSER 指向浏览器可执行文件" ;;
+    esac
+    warn "也可以设置: DOUYIN_BROWSER=/path/to/chrome ./start.sh"
+}
+
 check_deps() {
     check_python_version
     command -v uv >/dev/null 2>&1 || err "需要 uv，请先安装: curl -LsSf https://astral.sh/uv/install.sh | sh"
     command -v ffmpeg >/dev/null 2>&1 || err "需要 FFmpeg，请先安装: brew install ffmpeg"
     check_node_version
+    check_douyin_browser
 
     local python_version
     local ffmpeg_version
