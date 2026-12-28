@@ -6,7 +6,7 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { createHighlight, createTranscriptionJob, getAsset, type AssetDetail as AssetDetailData, type Flashcard, type Job, type Segment } from '../api/v2';
+import { cancelJob, createHighlight, createTranscriptionJob, getAsset, type AssetDetail as AssetDetailData, type Flashcard, type Job, type Segment } from '../api/v2';
 import AssetPlayer from '../components/AssetPlayer';
 import { canSeekAsset, seekTo } from '../components/AssetPlayer.model';
 import AssetQuestionPanel from '../components/AssetQuestionPanel';
@@ -17,7 +17,7 @@ import TranscriptionProgress from '../components/TranscriptionProgress';
 import TranscriptTimeline from '../components/TranscriptTimeline';
 import FlashcardDeck from '../components/FlashcardDeck';
 import { AssetExport, AssetMap } from '../components/AssetOutputs';
-import { isTerminalJobStatus, statusLabel } from '../components/TranscriptionProgress.model';
+import { connectionErrorText, isTerminalJobStatus, statusLabel } from '../components/TranscriptionProgress.model';
 import { toast } from '../components/toastStore';
 import { Button } from '../ui/Button';
 import { AssetCover, PlatformBadge } from '../ui/Cover';
@@ -74,6 +74,7 @@ function AssetWorkspace({ assetId }: { assetId: string }) {
   const [asset, setAsset] = useState<AssetDetailData | null>(null);
   const [error, setError] = useState('');
   const [retrying, setRetrying] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [jobError, setJobError] = useState('');
   const readVersion = useRef(0);
   const queryTab = new URLSearchParams(location.search).get('view') as AssetView | null;
@@ -85,7 +86,7 @@ function AssetWorkspace({ assetId }: { assetId: string }) {
       const current = await getAsset(assetId);
       if (version === readVersion.current) { setAsset(current); setError(''); }
     } catch (err) {
-      if (version === readVersion.current) setError(err instanceof Error ? err.message : '加载失败');
+      if (version === readVersion.current) setError(connectionErrorText(err, '加载失败'));
     }
   }, [assetId]);
 
@@ -126,6 +127,18 @@ function AssetWorkspace({ assetId }: { assetId: string }) {
     } catch (err) {
       setJobError(err instanceof Error ? err.message : '创建转录任务失败');
     } finally { setRetrying(false); }
+  };
+
+  const cancelCurrentJob = async () => {
+    if (!currentJob || cancelling) return;
+    setCancelling(true); setJobError('');
+    try {
+      const job = await cancelJob(currentJob.id);
+      setAsset((previous) => previous ? { ...previous, jobs: previous.jobs.map((item) => item.id === job.id ? job : item) } : previous);
+      toast('正在取消转录', 'info');
+    } catch (err) {
+      setJobError(err instanceof Error ? err.message : '取消转录失败');
+    } finally { setCancelling(false); }
   };
 
   const mergeCards = useCallback((cards: Flashcard[]) => {
@@ -260,7 +273,7 @@ function AssetWorkspace({ assetId }: { assetId: string }) {
 
         {currentJob && (running || !asset.segments.length) && (
           <div className={clsx('mb-5 overflow-hidden rounded-[18px] bg-card ring-1 ring-line', running ? 'shadow-card' : '')}>
-            <TranscriptionProgress key={currentJob.id} jobId={currentJob.id} compact onTerminal={refresh} />
+            <TranscriptionProgress key={currentJob.id} jobId={currentJob.id} compact cancelling={cancelling} onCancel={() => void cancelCurrentJob()} onTerminal={refresh} />
           </div>
         )}
 
@@ -299,7 +312,11 @@ function AssetWorkspace({ assetId }: { assetId: string }) {
                   <div className="grid gap-2 border-t border-line-2 p-3 sm:grid-cols-2">
                     {ASSET_FEATURES.filter((item) => item.key !== 'overview').map((item) => {
                       const Icon = item.icon;
-                      const meta = item.key === 'chat' ? '基于原文问答' : item.key === 'cards' ? (asset.flashcards.length ? asset.flashcards.length + ' 张待复习' : '转录后自动生成') : item.key === 'mindmap' ? (asset.mindmap ? asset.mindmap.root.children.length + ' 个分支' : '一键生成') : '7 种格式';
+                      const failures = asset.pipeline_failures ?? {};
+                      const meta = item.key === 'chat' ? '基于原文问答'
+                        : item.key === 'cards' ? (failures.cards ? '自动提炼失败，点击重试' : asset.flashcards.length ? asset.flashcards.length + ' 张待复习' : '转录后自动生成')
+                        : item.key === 'mindmap' ? (failures.mindmap ? '自动生成失败，点击重试' : asset.mindmap ? asset.mindmap.root.children.length + ' 个分支' : '一键生成')
+                        : '7 种格式';
                       return (
                         <button key={item.key} type="button" onClick={() => setTab(item.key)} className={clsx('group flex items-center gap-2.5 rounded-[14px] bg-paper/60 px-3 py-2.5 text-left ring-1 ring-line-2 transition hover:bg-card hover:shadow-card', item.hue)}>
                           <span className="hue-tile h-8 w-8 rounded-[10px] transition-transform duration-500 [transition-timing-function:var(--ease-bounce)] group-hover:-rotate-6 group-hover:scale-110"><Icon size={15} strokeWidth={2.2} /></span>

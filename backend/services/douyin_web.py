@@ -30,9 +30,16 @@ _RESOLVED: dict[str, str] = {}
 class DouyinError(RuntimeError):
     """The browser could not reach a playable video."""
 
+    def __init__(self, message: str, *, retryable: bool = True):
+        super().__init__(message)
+        self.retryable = retryable
+
 
 class DouyinLiveError(DouyinError):
     """The supplied share URL points to a live room, not a video post."""
+
+    def __init__(self, message: str):
+        super().__init__(message, retryable=False)
 
 
 def video_id(url: str) -> str | None:
@@ -82,7 +89,7 @@ def _browser() -> str:
     found = shutil.which("chromium") or shutil.which("google-chrome") or shutil.which("chromium-browser")
     if found:
         return found
-    raise DouyinError("找不到可用的 Chromium/Chrome，无法读取抖音页面")
+    raise DouyinError("找不到可用的 Chromium/Chrome，无法读取抖音页面", retryable=False)
 
 
 def _launch(profile: Path) -> tuple[subprocess.Popen, str]:
@@ -176,7 +183,7 @@ def detail(url: str) -> dict:
     """Title, duration and playable addresses for one Douyin video."""
     identifier = video_id(url)
     if not identifier:
-        raise DouyinError("没从链接里认出抖音视频作品 ID")
+        raise DouyinError("没从链接里认出抖音视频作品 ID", retryable=False)
     page_url = f"https://www.douyin.com/video/{identifier}"
     with tempfile.TemporaryDirectory(prefix="douyin-browser-") as directory:
         profile = Path(directory)
@@ -198,7 +205,7 @@ def detail(url: str) -> dict:
                 play = urls
                 break
     if not play:
-        raise DouyinError("作品详情里没有可用的播放地址")
+        raise DouyinError("作品详情里没有可用的播放地址", retryable=False)
     return {
         "id": str(item.get("aweme_id") or identifier),
         "title": (item.get("desc") or "").strip()[:500] or identifier,

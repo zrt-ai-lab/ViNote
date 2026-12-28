@@ -138,6 +138,14 @@ CREATE TABLE IF NOT EXISTS asset_summaries (
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS asset_pipeline_failures (
+    asset_id TEXT NOT NULL REFERENCES media_assets(id) ON DELETE CASCADE,
+    stage TEXT NOT NULL,
+    error TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (asset_id, stage)
+);
+
 CREATE TABLE IF NOT EXISTS kb_documents (
     asset_id TEXT PRIMARY KEY NOT NULL REFERENCES media_assets(id) ON DELETE CASCADE,
     content_hash TEXT NOT NULL,

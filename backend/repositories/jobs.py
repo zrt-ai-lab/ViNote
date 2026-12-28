@@ -52,6 +52,7 @@ async def list_events(job_id: str, *, after_id: int = 0, limit: int = -1) -> lis
 async def transition(
     job_id: str, expected: JobStatus, target: JobStatus, *,
     stage: str | None = None, error: str | None = None, expected_attempt: int | None = None,
+    message: str | None = None,
 ) -> dict | None:
     """Apply and record a transition; return None if the expected state no longer matches.
 
@@ -60,7 +61,7 @@ async def transition(
     expected, target = JobStatus(expected), JobStatus(target)
     validate_job_transition(expected, target)
     retry = target == JobStatus.QUEUED
-    return await _update_state(job_id, expected, target, stage, error, retry, expected_attempt)
+    return await _update_state(job_id, expected, target, stage, error, retry, expected_attempt, message=message)
 
 
 async def set_stage(job_id: str, stage: str, *, expected_attempt: int, message: str | None = None,

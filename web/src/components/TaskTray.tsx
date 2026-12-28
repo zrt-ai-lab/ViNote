@@ -1,9 +1,9 @@
 import clsx from 'clsx';
-import { ArrowUpRight, CheckCircle2, ChevronLeft, CircleAlert, Inbox, ListTodo, RotateCcw, X } from 'lucide-react';
+import { ArrowUpRight, CheckCircle2, ChevronLeft, CircleAlert, Inbox, ListTodo, RotateCcw, WifiOff, X } from 'lucide-react';
 import { AnimatePresence, motion, useAnimationControls } from 'motion/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { createTranscriptionJob, listTasks, type Job } from '../api/v2';
+import { cancelJob, createTranscriptionJob, listTasks, type Job } from '../api/v2';
 import { parseServerTime } from '../ui/time';
 import { toast } from './toastStore';
 import { AnimatedNumber } from '../ui/AnimatedNumber';
@@ -85,6 +85,8 @@ export default function TaskTray() {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState<Filter>('active');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [offline, setOffline] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [seen, setSeen] = useState<Set<string>>(readSeen);
   const [ghosts, setGhosts] = useState<Ghost[]>([]);
   const capsule = useRef<HTMLButtonElement>(null);
@@ -115,12 +117,17 @@ export default function TaskTray() {
     let running = false;
     const tick = () => {
       window.clearTimeout(timer);
+      let failed = false;
       void listTasks().then((next) => {
         if (disposed) return;
+        setOffline(false);
         setTasks(next);
         running = next.some((task) => !isTerminalJobStatus(task.status));
-      }).catch(() => undefined).finally(() => {
-        if (!disposed) timer = window.setTimeout(tick, running ? 2500 : 15000);
+      }).catch(() => {
+        failed = true;
+        if (!disposed) setOffline(true);
+      }).finally(() => {
+        if (!disposed) timer = window.setTimeout(tick, failed || running ? 2500 : 15000);
       });
     };
     pollNow.current = tick;
@@ -204,6 +211,20 @@ export default function TaskTray() {
     }
   };
 
+  const cancel = async (task: Job) => {
+    if (cancelling) return;
+    setCancelling(true);
+    try {
+      await cancelJob(task.id);
+      toast('正在取消转录', 'info');
+      pollNow.current();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : '取消转录失败', 'error');
+    } finally {
+      setCancelling(false);
+    }
+  };
+
   if (!tasks.length && !ghosts.length && !open) return null;
 
   return (
@@ -218,9 +239,9 @@ export default function TaskTray() {
         </ProgressRing>
         <span className="text-left">
           <span className="block text-[12.5px] font-semibold leading-4 text-ink">后台任务</span>
-          <span className="block text-[10.5px] leading-4 text-ink-3">{active.length ? active.length + ' 个进行中' : unseen ? unseen + ' 个需处理' : '全部完成'}</span>
+          <span className="block text-[10.5px] leading-4 text-ink-3">{offline ? '连不上本地服务' : active.length ? active.length + ' 个进行中' : unseen ? unseen + ' 个需处理' : '全部完成'}</span>
         </span>
-        {badge > 0 && <span className={clsx('absolute -right-0.5 -top-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[10px] font-bold text-white shadow-brand', unseen ? 'bg-danger' : 'bg-brand')}>{badge}</span>}
+        {!offline && badge > 0 && <span className={clsx('absolute -right-0.5 -top-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[10px] font-bold text-white shadow-brand', unseen ? 'bg-danger' : 'bg-brand')}>{badge}</span>}
       </motion.button>}
 
       <AnimatePresence>
@@ -242,12 +263,24 @@ export default function TaskTray() {
               </div>
               <button type="button" onClick={() => setOpen(false)} aria-label="关闭后台任务" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-ink-3 transition hover:bg-ink/[0.06] hover:text-ink"><X size={15} /></button>
             </header>
+            {offline && (
+              <div className="mx-3 mb-2 flex flex-wrap items-center gap-2 rounded-[12px] bg-[color-mix(in_oklab,var(--color-danger)_9%,var(--color-card))] px-3 py-2 text-[12px] text-danger" role="alert">
+                <WifiOff size={13} className="shrink-0" />
+                <span className="min-w-0 flex-1">无法连接本地服务，请确认 ViNote 仍在运行。</span>
+                <button type="button" onClick={() => pollNow.current()} className="font-semibold underline-offset-2 hover:underline">重试连接</button>
+              </div>
+            )}
             <AnimatePresence mode="wait" initial={false}>
               {selected ? (
                 <motion.div key="detail" initial={{ opacity: 0, x: 30 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 30 }} transition={spring.snappy} className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
                   <div className="overflow-hidden rounded-[18px] bg-card ring-1 ring-line-2">
-                    <TranscriptionProgress jobId={selected.id} extra={selected.asset_id ? <LiveNotesPeek assetId={selected.asset_id} transcribing={!isTerminalJobStatus(selected.status)} /> : null} />
+                    <TranscriptionProgress jobId={selected.id} cancelling={cancelling} onCancel={() => void cancel(selected)} extra={selected.asset_id ? <LiveNotesPeek assetId={selected.asset_id} transcribing={!isTerminalJobStatus(selected.status)} /> : null} />
                   </div>
+                  {selected.asset_id && isAttention(selected) && (
+                    <button type="button" onClick={() => void retry(selected)} className="btn btn-secondary btn-md mt-3 w-full">
+                      <RotateCcw size={14} aria-hidden="true" />重新转录
+                    </button>
+                  )}
                   {selected.asset_id && (
                     <Link to={'/assets/' + encodeURIComponent(selected.asset_id)} onClick={() => setOpen(false)} className="btn btn-primary btn-md mt-3 w-full">查看资产<ArrowUpRight size={15} /></Link>
                   )}

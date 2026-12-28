@@ -25,6 +25,7 @@ async def get_asset_detail(asset_id: str) -> dict | None:
         "flashcards": await content.list_flashcards(asset_id),
         "jobs": await jobs.list_jobs(asset_id),
         "knowledge_pending": knowledge_pipeline.pending(asset_id),
+        "pipeline_failures": await knowledge_pipeline.failures(asset_id),
     }
     mindmap_artifact = next((item for item in detail["artifacts"] if item["kind"] == "mindmap" and item["version"] == 2), None)
     mindmap = load_mindmap(mindmap_artifact["path"] if mindmap_artifact else None)

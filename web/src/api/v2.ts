@@ -53,7 +53,7 @@ export interface MindmapCitation { segment_id: string; start_ms: number; end_ms:
 export interface MindmapNode { id: string; title: string; type: string; summary: string; citations: MindmapCitation[]; children: MindmapNode[]; ordered?: boolean; }
 export interface MindmapDocument { version: 2; asset_id: string; title: string; summary: string; root: MindmapNode; }
 export interface Chapter { title: string; summary: string; start_ms: number; end_ms: number; kind: string; }
-export interface AssetDetail extends Asset { jobs: Job[]; artifacts: Record<string, unknown>[]; segments: Segment[]; highlights: Record<string, unknown>[]; flashcards: Flashcard[]; mindmap?: MindmapDocument | null; chapters?: Chapter[]; summary?: string; }
+export interface AssetDetail extends Asset { jobs: Job[]; artifacts: Record<string, unknown>[]; segments: Segment[]; highlights: Record<string, unknown>[]; flashcards: Flashcard[]; mindmap?: MindmapDocument | null; chapters?: Chapter[]; summary?: string; knowledge_pending?: string[]; pipeline_failures?: Record<string, string>; }
 export interface AssetQuestionCitation { label?: string; segment_id?: string; start_ms: number; end_ms: number; quote: string; }
 export interface AssetQuestionMessage { role: 'user' | 'assistant'; content: string; citations?: AssetQuestionCitation[]; }
 export interface AssetQuestionHistory { messages: AssetQuestionMessage[]; }
@@ -84,6 +84,7 @@ export const generateFlashcards = (id: string) => request<GeneratedFlashcards>('
 export const createAsset = (payload: Pick<Asset, 'title' | 'source_type' | 'source_uri'>) => request<Asset & { duplicate?: boolean }>('/api/v2/assets', { method: 'POST', body: JSON.stringify(payload) });
 export const uploadAsset = (file: File) => { const data = new FormData(); data.append('file', file); return request<{ asset: Asset; job: Job }>('/api/v2/assets/upload', { method: 'POST', body: data }); };
 export const createTranscriptionJob = (id: string) => request<Job>('/api/v2/assets/' + encodeURIComponent(id) + '/jobs', { method: 'POST' });
+export const cancelJob = (id: string) => request<Job>('/api/v2/jobs/' + encodeURIComponent(id) + '/cancel', { method: 'POST' });
 export const getAssetQuestions = (id: string, signal?: AbortSignal) => request<AssetQuestionHistory>('/api/v2/assets/' + encodeURIComponent(id) + '/questions', { signal });
 export const createHighlight = (id: string, body: { start_ms: number; end_ms: number; text_snapshot: string; segment_id?: string; user_note?: string }) => request<Record<string, unknown>>('/api/v2/assets/' + encodeURIComponent(id) + '/highlights', { method: 'POST', body: JSON.stringify(body) });
 export const createFlashcard = (id: string, body: { question: string; answer: string; segment_id?: string }) => request<Record<string, unknown>>('/api/v2/assets/' + encodeURIComponent(id) + '/flashcards', { method: 'POST', body: JSON.stringify(body) });

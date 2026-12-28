@@ -15,6 +15,7 @@ from backend.domain import JobStatus
 from backend.repositories import content, jobs
 from backend.routers.v2_assets import router
 from backend.routers.v2_ingestion import router as ingestion_router
+from backend.services import v2_ingestion
 
 
 class V2AssetAPITests(unittest.TestCase):
@@ -24,6 +25,7 @@ class V2AssetAPITests(unittest.TestCase):
         root = Path(resources.enter_context(TemporaryDirectory(ignore_cleanup_errors=True)))
         resources.enter_context(patch.object(connection, "DB_PATH", root / "vinote.db"))
         resources.enter_context(patch.object(schema, "DB_PATH", root / "vinote.db"))
+        resources.enter_context(patch.object(v2_ingestion, "UPLOAD_DIR", root / "uploads"))
         asyncio.run(schema.init_db())
         app = FastAPI()
         app.include_router(router)
@@ -62,10 +64,10 @@ class V2AssetAPITests(unittest.TestCase):
 
         self.assertEqual(self.client.get(url).json(), {
             **asset, "artifacts": [], "segments": [], "highlights": [], "flashcards": [], "jobs": [],
-            "knowledge_pending": [], "chapters": [], "summary": "",
+            "knowledge_pending": [], "pipeline_failures": {}, "chapters": [], "summary": "",
         })
         related = asyncio.run(seed())
-        self.assertEqual(self.client.get(url).json(), {**asset, **related, "knowledge_pending": [], "chapters": [{"title": "Video transcript", "summary": "", "start_ms": 100, "end_ms": 500, "kind": "section"}], "summary": ""})
+        self.assertEqual(self.client.get(url).json(), {**asset, **related, "knowledge_pending": [], "pipeline_failures": {}, "chapters": [{"title": "Video transcript", "summary": "", "start_ms": 100, "end_ms": 500, "kind": "section"}], "summary": ""})
         job_url = f"/api/v2/jobs/{related['jobs'][0]['id']}"
         deleted = self.client.delete(url)
         self.assertEqual((deleted.status_code, deleted.content), (204, b""))
@@ -78,7 +80,7 @@ class V2AssetAPITests(unittest.TestCase):
         restored = self.client.post(f"{url}/restore")
         self.assertEqual(restored.status_code, 200)
         self.assertEqual(restored.json(), asset)
-        self.assertEqual(self.client.get(url).json(), {**asset, **related, "knowledge_pending": [], "chapters": [{"title": "Video transcript", "summary": "", "start_ms": 100, "end_ms": 500, "kind": "section"}], "summary": ""})
+        self.assertEqual(self.client.get(url).json(), {**asset, **related, "knowledge_pending": [], "pipeline_failures": {}, "chapters": [{"title": "Video transcript", "summary": "", "start_ms": 100, "end_ms": 500, "kind": "section"}], "summary": ""})
         self.assertEqual(self.client.get(job_url).json(), related["jobs"][0])
 
     def test_trash_lists_restores_and_purges_with_children(self):

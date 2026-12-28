@@ -4,7 +4,7 @@ setlocal EnableExtensions EnableDelayedExpansion
 
 cd /d "%~dp0"
 set "VIRTUAL_ENV="
-set "VERSION=2.0.1"
+set "VERSION=2.0.2"
 
 if exist VERSION (
     for /f "usebackq delims=" %%v in ("VERSION") do (

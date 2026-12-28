@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { Check, CircleHelp, GraduationCap, ImageDown, Layers3, Play, RotateCcw, Sparkles, X, type LucideIcon } from 'lucide-react';
+import { Check, CircleAlert, CircleHelp, GraduationCap, ImageDown, Layers3, Play, RotateCcw, Sparkles, X, type LucideIcon } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { generateFlashcards, reviewFlashcard, type AssetDetail, type Flashcard, type ReviewState, type Segment } from '../api/v2';
@@ -384,6 +384,12 @@ export default function FlashcardDeck({ asset, sources, canSeek, disabled, disab
         <div className="relative mt-4 h-1.5 overflow-hidden rounded-full bg-paper-2">
           <motion.div className="h-full rounded-full bg-gradient-to-r from-cards to-success" initial={{ width: 0 }} animate={{ width: mastery + '%' }} transition={spring.gentle} />
         </div>
+        {asset.pipeline_failures?.cards && !generating && (
+          <p role="alert" className="relative mt-4 flex flex-wrap items-center gap-2 rounded-[12px] bg-[color-mix(in_oklab,var(--color-danger)_9%,var(--color-card))] px-3 py-2 text-[12.5px] text-danger">
+            <CircleAlert size={14} className="shrink-0" />转录后自动提炼失败：{asset.pipeline_failures.cards}
+            <button type="button" onClick={() => void generate()} className="ml-auto font-semibold underline-offset-2 hover:underline">重新提炼</button>
+          </p>
+        )}
       </div>
 
       {cards.length > 0 && (

@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { CircleAlert, CircleCheck, RotateCw, Wifi, WifiOff } from 'lucide-react';
+import { CircleAlert, CircleCheck, RefreshCw, RotateCw, Wifi, WifiOff } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { ReactNode } from 'react';
 import { useTranscriptionProgress } from '../hooks/useTranscriptionProgress';
@@ -18,6 +18,8 @@ import styles from './TranscriptionProgress.module.css';
 interface Props {
   jobId: string;
   onTerminal?: () => void;
+  onCancel?: () => void;
+  cancelling?: boolean;
   compact?: boolean;
   /** Shown between the live subtitles and the processing log. */
   extra?: ReactNode;
@@ -40,7 +42,7 @@ function statusHue(status: string | undefined): string {
   return 'hue-live';
 }
 
-export default function TranscriptionProgress({ jobId, onTerminal, compact = false, extra }: Props) {
+export default function TranscriptionProgress({ jobId, onTerminal, onCancel, cancelling = false, compact = false, extra }: Props) {
   const state = useTranscriptionProgress(jobId, onTerminal);
   const job = state.job;
   const percent = job?.status === 'completed' ? 100 : job?.progress;
@@ -49,6 +51,9 @@ export default function TranscriptionProgress({ jobId, onTerminal, compact = fal
   const isTerminal = isTerminalJobStatus(job?.status);
   const running = Boolean(job) && !isTerminal;
   const failed = job?.status === 'failed' || job?.status === 'error';
+  const disconnected = !job && Boolean(state.error);
+  const stageText = job ? stageLabel(job.stage) : disconnected ? '暂时连不上本地服务' : '正在建立任务连接';
+  const chipText = job ? statusLabel(job.status) : disconnected ? '连接中断' : statusLabel(undefined);
   const connectionText = isTerminal ? '任务状态已结束' : connectionLabel(state.connection);
   const previews = state.previews.slice(compact ? -2 : undefined);
   const hue = statusHue(job?.status);
@@ -64,15 +69,20 @@ export default function TranscriptionProgress({ jobId, onTerminal, compact = fal
           <div className="min-w-0">
             <h2 className={clsx('title-font font-semibold text-ink', compact ? 'text-[14px]' : 'text-[16px]')}>转录进度</h2>
             <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11.5px] text-ink-3">
-              <span className="font-semibold text-ink-2">{job ? stageLabel(job.stage) : '正在建立任务连接'}</span>
+              <span className="font-semibold text-ink-2">{stageText}</span>
               <span className="num">已用时 {formatElapsed(state.elapsedMs)}</span>
               {job && <span>第 {job.attempt} 次尝试</span>}
             </div>
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
+          {running && onCancel && (
+            <button type="button" onClick={onCancel} disabled={cancelling || job?.status === 'cancel_requested'} className="btn btn-ghost btn-sm">
+              {cancelling || job?.status === 'cancel_requested' ? '正在取消…' : '取消转录'}
+            </button>
+          )}
           {known && <span className="num text-[18px] font-semibold text-ink">{Math.round(percent)}<span className="text-[12px] text-ink-3">%</span></span>}
-          <span className="hue-chip">{running && <span className="hue-dot" />}{statusLabel(job?.status)}</span>
+          <span className="hue-chip">{running && <span className="hue-dot" />}{chipText}</span>
         </div>
       </div>
 
@@ -88,7 +98,16 @@ export default function TranscriptionProgress({ jobId, onTerminal, compact = fal
 
       {job?.message && <p className="mt-2.5 text-[12.5px] leading-5 text-ink-2">{job.message}</p>}
       {job?.error && <p className="mt-2.5 rounded-[10px] bg-[color-mix(in_oklab,var(--color-danger)_8%,var(--color-card))] px-3 py-2 text-[12.5px] text-danger [overflow-wrap:anywhere]" role="alert">{job.error}</p>}
-      {state.error && <p className="mt-2.5 text-[12.5px] text-danger" role="alert">{state.error}</p>}
+      {state.error && (
+        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+          <p className="min-w-0 flex-1 text-[12.5px] text-danger [overflow-wrap:anywhere]" role="alert">{state.error}</p>
+          {!isTerminal && (
+            <button type="button" onClick={state.retry} className="btn btn-secondary btn-sm shrink-0">
+              <RefreshCw size={13} aria-hidden="true" />重试连接
+            </button>
+          )}
+        </div>
+      )}
       {!compact && (
         <p className="mt-2.5 flex items-center gap-1.5 text-[11px] text-ink-4">
           {state.connection === 'live' || isTerminal ? <Wifi size={11} /> : <WifiOff size={11} />}{connectionText}

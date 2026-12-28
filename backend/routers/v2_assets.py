@@ -4,8 +4,8 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from backend.repositories import assets
-from backend.services import v2_assets
+from backend.repositories import assets, jobs
+from backend.services import v2_assets, v2_ingestion
 from backend.services.import_video import start_url_job, supported_url
 from backend.services.video_link import normalize_source_url
 
@@ -62,6 +62,10 @@ async def get_asset(asset_id: str):
 async def delete_asset(asset_id: str):
     if not await assets.delete(asset_id):
         raise HTTPException(status_code=404, detail="Asset not found")
+    # A deleted asset must not keep transcribing in the background.
+    for job in await jobs.list_jobs(asset_id):
+        if job["kind"] == "transcribe" and job["status"] in ("queued", "running", "cancel_requested"):
+            await v2_ingestion.cancel_job(job["id"])
 
 
 @router.post("/assets/{asset_id}/restore")
@@ -107,3 +111,16 @@ async def list_job_events(job_id: str, after_id: Annotated[int, Query(ge=0, le=S
     if events is None:
         raise HTTPException(status_code=404, detail="Job not found")
     return events
+
+
+@router.post("/jobs/{job_id}/cancel")
+async def cancel_job(job_id: str):
+    job = await v2_assets.get_visible_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job["status"] in ("completed", "partial_success", "failed", "cancelled"):
+        raise HTTPException(status_code=409, detail="任务已结束")
+    updated = await v2_ingestion.cancel_job(job_id)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return updated

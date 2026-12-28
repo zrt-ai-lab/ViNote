@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchJSON } from '../api/client';
 import {
   appendPreview,
+  connectionErrorText,
   isTerminalJobStatus,
   parseJobEvent,
   parseJobSnapshot,
@@ -22,6 +23,8 @@ export interface TranscriptionProgressState {
   startedAt: string | null;
   finishedAt: string | null;
   elapsedMs: number;
+  /** Try the connection again right now instead of waiting for the next poll. */
+  retry: () => void;
 }
 
 const EMPTY_STATE: TranscriptionProgressState = {
@@ -33,15 +36,13 @@ const EMPTY_STATE: TranscriptionProgressState = {
   startedAt: null,
   finishedAt: null,
   elapsedMs: 0,
+  retry: () => undefined,
 };
-
-function readableError(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback;
-}
 
 export function useTranscriptionProgress(jobId: string, onTerminal?: () => void): TranscriptionProgressState {
   const onTerminalRef = useRef(onTerminal);
   const [state, setState] = useState<TranscriptionProgressState>(EMPTY_STATE);
+  const retryRef = useRef<() => void>(() => undefined);
 
   useEffect(() => {
     onTerminalRef.current = onTerminal;
@@ -159,7 +160,7 @@ export function useTranscriptionProgress(jobId: string, onTerminal?: () => void)
       pollingTimer = setTimeout(() => {
         pollingTimer = undefined;
         void sync().catch((error) => {
-          if (!disposed) setState((previous) => ({ ...previous, connection: 'retrying', error: readableError(error, '暂时无法读取任务状态') }));
+          if (!disposed) setState((previous) => ({ ...previous, connection: 'retrying', error: connectionErrorText(error, '暂时无法读取任务状态') }));
         }).finally(() => schedulePolling());
       }, 3000);
     };
@@ -212,8 +213,23 @@ export function useTranscriptionProgress(jobId: string, onTerminal?: () => void)
       stopStream();
       if (!disposed) setState((previous) => ({ ...previous, connection: 'retrying' }));
       void sync().catch((error) => {
-        if (!disposed) setState((previous) => ({ ...previous, connection: 'polling', error: readableError(error, '实时连接暂时不可用') }));
+        if (!disposed) setState((previous) => ({ ...previous, connection: 'polling', error: connectionErrorText(error, '实时连接暂时不可用') }));
       }).finally(() => {
+        schedulePolling();
+        scheduleReconnect();
+      });
+    };
+
+    retryRef.current = () => {
+      if (disposed || terminalNotified) return;
+      reconnectAttempt = 0;
+      clearTimers();
+      stopStream();
+      setState((previous) => ({ ...previous, connection: previous.job ? 'retrying' : 'checking', error: null }));
+      void sync().then(() => {
+        if (!disposed && !terminalNotified) openStream();
+      }).catch((error) => {
+        if (!disposed) setState((previous) => ({ ...previous, connection: 'polling', error: connectionErrorText(error, '任务状态读取失败') }));
         schedulePolling();
         scheduleReconnect();
       });
@@ -223,7 +239,7 @@ export function useTranscriptionProgress(jobId: string, onTerminal?: () => void)
       if (!disposed && !terminalNotified) openStream();
     }).catch((error) => {
       if (!disposed) {
-        setState((previous) => ({ ...previous, connection: 'polling', error: readableError(error, '任务状态读取失败') }));
+        setState((previous) => ({ ...previous, connection: 'polling', error: connectionErrorText(error, '任务状态读取失败') }));
         schedulePolling();
         scheduleReconnect();
       }
@@ -231,10 +247,13 @@ export function useTranscriptionProgress(jobId: string, onTerminal?: () => void)
 
     return () => {
       disposed = true;
+      retryRef.current = () => undefined;
       clearTimers();
       stopStream();
     };
   }, [jobId]);
+
+  const retry = useCallback(() => retryRef.current(), []);
 
   useEffect(() => {
     if (!state.startedAt || isTerminalJobStatus(state.job?.status)) return;
@@ -247,5 +266,5 @@ export function useTranscriptionProgress(jobId: string, onTerminal?: () => void)
     return () => clearInterval(timer);
   }, [state.startedAt, state.job?.status]);
 
-  return state;
+  return { ...state, retry };
 }

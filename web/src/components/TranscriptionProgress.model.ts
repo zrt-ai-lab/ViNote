@@ -36,6 +36,23 @@ export function isTerminalJobStatus(status: string | undefined): boolean {
   return Boolean(status && TERMINAL_JOB_STATUSES.has(status));
 }
 
+const NETWORK_FAILURE_MESSAGES = new Set([
+  'Failed to fetch',
+  'Load failed',
+  'NetworkError when attempting to fetch resource.',
+  'Network request failed',
+]);
+
+export const NETWORK_UNAVAILABLE_TEXT = '无法连接本地服务，请确认 ViNote 仍在运行，恢复后会自动同步。';
+
+/** fetch rejects with a bare TypeError when the local backend is down; say what happened instead. */
+export function connectionErrorText(error: unknown, fallback: string): string {
+  if (error instanceof TypeError) return NETWORK_UNAVAILABLE_TEXT;
+  if (error instanceof Error && NETWORK_FAILURE_MESSAGES.has(error.message)) return NETWORK_UNAVAILABLE_TEXT;
+  if (error instanceof Error && error.message) return error.message;
+  return fallback;
+}
+
 export function normaliseProgress(value: unknown): number | null {
   if (typeof value !== 'number' || !Number.isFinite(value)) return null;
   return Math.min(100, Math.max(0, value));

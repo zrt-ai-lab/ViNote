@@ -459,6 +459,12 @@ export function AssetMap({ asset, onGenerated }: AssetMapProps) {
             {!generating && rows.length > 0 && <button type="button" onClick={create} className="ml-auto font-semibold underline-offset-2 hover:underline">重新生成</button>}
           </p>
         )}
+        {asset.pipeline_failures?.mindmap && !generating && !error && (
+          <p role="alert" className="relative mt-4 flex flex-wrap items-center gap-2 rounded-[12px] bg-[color-mix(in_oklab,var(--color-danger)_9%,var(--color-card))] px-3 py-2 text-[12.5px] text-danger">
+            <CircleAlert size={14} className="shrink-0" />转录后自动生成失败：{asset.pipeline_failures.mindmap}
+            {rows.length > 0 && <button type="button" onClick={create} className="ml-auto font-semibold underline-offset-2 hover:underline">重新生成</button>}
+          </p>
+        )}
       </div>
 
       {!rows.length ? (

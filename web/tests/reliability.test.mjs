@@ -3,7 +3,7 @@ import test from 'node:test';
 import { loadTypeScript } from './load-typescript.mjs';
 
 const { streamPost } = await loadTypeScript('../src/api/client.ts');
-const { appendPreview, parseJobEvent, parseJobSnapshot } = await loadTypeScript('../src/components/TranscriptionProgress.model.ts');
+const { appendPreview, connectionErrorText, NETWORK_UNAVAILABLE_TEXT, parseJobEvent, parseJobSnapshot } = await loadTypeScript('../src/components/TranscriptionProgress.model.ts');
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -42,4 +42,11 @@ test('transcription events preserve numeric cursors, previews are bounded, and s
   const previews = Array.from({ length: 8 }, (_, index) => ({ start_ms: index, end_ms: index + 1, text: String(index) })).reduce((current, preview) => appendPreview(current, preview), []);
   assert.equal(previews.length, 6);
   assert.equal(previews[0].text, '2');
+});
+
+test('a stopped local backend reads as a connection problem with a retry hint', () => {
+  assert.equal(connectionErrorText(new TypeError('Failed to fetch'), '任务状态读取失败'), NETWORK_UNAVAILABLE_TEXT);
+  assert.equal(connectionErrorText(new TypeError('Load failed'), '任务状态读取失败'), NETWORK_UNAVAILABLE_TEXT);
+  assert.equal(connectionErrorText(new Error('找不到这次转录'), '任务状态读取失败'), '找不到这次转录');
+  assert.equal(connectionErrorText('unknown', '任务状态读取失败'), '任务状态读取失败');
 });

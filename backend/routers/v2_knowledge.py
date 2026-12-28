@@ -58,6 +58,7 @@ async def _mindmap_events(asset_id: str):
             path = knowledge_pipeline.mindmap_path(asset_id)
             mindmap.save(document, path)
             artifact = await content.upsert_mindmap_artifact(asset_id, str(path))
+            await knowledge_pipeline.clear_failure(asset_id, 'mindmap')
             await knowledge.schedule(asset_id)
             yield {'type': 'done', 'document': document, 'artifact': artifact}
 
@@ -136,6 +137,7 @@ async def generate_flashcards(asset_id: str):
         except AssetCardsError as exc:
             status = {"asset_not_found": 404, "transcript_not_ready": 409, "model_timeout": 504}.get(exc.code, 502)
             raise HTTPException(status_code=status, detail=str(exc)) from exc
+        await knowledge_pipeline.clear_failure(asset_id, "cards")
         await knowledge.schedule(asset_id)
         return result
     try:
@@ -143,6 +145,7 @@ async def generate_flashcards(asset_id: str):
     except AssetCardsError as exc:
         status = 404 if exc.code == "asset_not_found" else 409
         raise HTTPException(status_code=status, detail=str(exc)) from exc
+    await knowledge_pipeline.clear_failure(asset_id, "cards")
     await knowledge.schedule(asset_id)
     return {**result, "mode": "basic", "warning": "还没有配置大模型，先从原文摘取了句子卡片；配置模型后点「重新提炼」。"}
 
